@@ -3917,6 +3917,7 @@ void D3D12CommandProcessor::RecordDlssCall(std::unique_ptr<DlssCall> call) {
   dlss_ran_this_frame_ = true;
   const DlssMode mode = GetDlssMode();
   inputs.fsr = settings.upscaler.Get() == "fsr";
+  inputs.fsr_version = settings.fsr_version.Get();
   inputs.dlss = mode.dlss && IsUpscalerSupported();
   inputs.frame_time_ms = dlss_frame_time_ms_;
   inputs.frame_generation_camera.streamline_token = dlss_streamline_token_;

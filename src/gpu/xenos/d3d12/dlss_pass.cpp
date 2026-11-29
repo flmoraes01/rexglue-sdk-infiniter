@@ -1195,6 +1195,7 @@ bool DlssPass::IsFsrSupported() {
   ffx_create_ = reinterpret_cast<FfxCreateContext>(GetProcAddress(loader, "ffxCreateContext"));
   ffx_destroy_ = reinterpret_cast<FfxDestroyContext>(GetProcAddress(loader, "ffxDestroyContext"));
   ffx_dispatch_ = reinterpret_cast<FfxDispatch>(GetProcAddress(loader, "ffxDispatch"));
+  ffx_query_ = reinterpret_cast<FfxQuery>(GetProcAddress(loader, "ffxQuery"));
   ffx_ready_ = ffx_create_ && ffx_destroy_ && ffx_dispatch_;
   if (ffx_ready_) {
     REXGPU_INFO("FSR: AMD FidelityFX loaded");
@@ -1211,8 +1212,10 @@ bool DlssPass::EnsureFsrContext(const Inputs& inputs) {
 #if REX_FFX
   // The context is sized for the largest rendered and output sizes; the quality mode only
   // changes the render size passed per dispatch, so it does not need a new context.
-  const DlssKey key = {inputs.width, inputs.height, inputs.width, inputs.height, 0, 0, false};
-  if (fsr_context_ && fsr_key_ == key) {
+  // The texture mode chain is linear HDR (the scaled scene colour); else the scene is 8-bit sRGB.
+  const bool hdr = textures_chain_format_ == DXGI_FORMAT_R16G16B16A16_FLOAT;
+  const DlssKey key = {inputs.width, inputs.height, inputs.width, inputs.height, 0, 0, hdr};
+  if (fsr_context_ && fsr_key_ == key && fsr_version_ == inputs.fsr_version) {
     return true;
   }
   if (fsr_context_) {
@@ -1226,7 +1229,47 @@ bool DlssPass::EnsureFsrContext(const Inputs& inputs) {
   create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
   create.header.pNext = &backend.header;
   // The scene is 8-bit and sRGB encoded, and the title has no exposure the pass could pass on.
-  create.flags = FFX_UPSCALE_ENABLE_AUTO_EXPOSURE | FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
+  create.flags = FFX_UPSCALE_ENABLE_AUTO_EXPOSURE |
+                 (hdr ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE
+                      : FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE);
+  // The versions this GPU and the loader offer (logged once), and the one chosen.
+  ffxOverrideVersion override_version = {};
+  override_version.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+  if (ffx_query_) {
+    uint64_t count = 16;
+    uint64_t ids[16] = {};
+    const char* names[16] = {};
+    ffxQueryDescGetVersions versions = {};
+    versions.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+    versions.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    versions.device = device_;
+    versions.outputCount = &count;
+    versions.versionIds = ids;
+    versions.versionNames = names;
+    if (ffx_query_(nullptr, &versions.header) == FFX_API_RETURN_OK) {
+      count = std::min<uint64_t>(count, 16);
+      std::string list;
+      for (uint64_t i = 0; i < count; ++i) {
+        const std::string name = names[i] ? names[i] : "?";
+        list += (i ? ", " : "") + name;
+        if (inputs.fsr_version != "auto" && !override_version.versionId &&
+            name.starts_with(inputs.fsr_version)) {
+          override_version.versionId = ids[i];
+        }
+      }
+      if (!ffx_versions_logged_) {
+        ffx_versions_logged_ = true;
+        REXGPU_INFO("FSR: upscaler versions on this GPU: {}", list);
+      }
+      if (inputs.fsr_version != "auto" && !override_version.versionId) {
+        REXGPU_WARN("FSR: no version {} here ({}), the loader picks one",
+                    inputs.fsr_version, list);
+      }
+    }
+  }
+  if (override_version.versionId) {
+    backend.header.pNext = &override_version.header;
+  }
   create.maxRenderSize = {inputs.width, inputs.height};
   create.maxUpscaleSize = {inputs.width, inputs.height};
   void* context = nullptr;
@@ -1238,7 +1281,18 @@ bool DlssPass::EnsureFsrContext(const Inputs& inputs) {
   }
   fsr_context_ = context;
   fsr_key_ = key;
-  REXGPU_INFO("FSR: upscaler created for {}x{}", inputs.width, inputs.height);
+  fsr_version_ = inputs.fsr_version;
+  std::string version_name = "unknown version";
+  if (ffx_query_) {
+    ffxQueryGetProviderVersion provider = {};
+    provider.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+    if (ffx_query_(&fsr_context_, &provider.header) == FFX_API_RETURN_OK &&
+        provider.versionName) {
+      version_name = provider.versionName;
+    }
+  }
+  REXGPU_INFO("FSR: upscaler {} created for {}x{}{}", version_name, inputs.width, inputs.height,
+              hdr ? ", HDR" : "");
   return true;
 #else
   (void)inputs;

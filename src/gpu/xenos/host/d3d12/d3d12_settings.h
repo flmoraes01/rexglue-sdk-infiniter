@@ -95,6 +95,9 @@ class D3D12Settings : public SettingOwner {
               "Upscaler for the dlaa/quality/balanced/performance modes: dlss (NVIDIA RTX) or fsr "
               "(AMD FSR, any GPU; needs amd_fidelityfx_loader_dx12.dll and "
               "amd_fidelityfx_upscaler_dx12.dll next to the executable)");
+  REX_SETTING(std::string, fsr_version, "auto",
+              "FSR version: auto (the FidelityFX loader picks: FSR 4 on AMD RDNA 4, else FSR 3.1) "
+              "or the start of a version name the GPU offers, such as 3.1 or 4 (logged at start)");
   REX_SETTING(bool, ssgi, false,
               "Screen-space global illumination on the 3D scene: ambient occlusion and one bounce "
               "of indirect light from depth (not ray traced)");

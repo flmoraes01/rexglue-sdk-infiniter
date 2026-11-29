@@ -78,6 +78,9 @@ class DlssPass {
     u32 quality = 5;   // NVSDK_NGX_PerfQuality_Value: 5 DLAA, 2 quality, 1 balanced, 0 performance
     u32 preset = 0;    // NVSDK_NGX_DLSS_Hint_Render_Preset, 0 = default
     bool fsr = false;  // AMD FSR instead of DLSS as the upscaler (any GPU)
+    // FSR version: "auto" lets the FidelityFX loader pick (FSR 4 on AMD RDNA 4, else FSR 3.1),
+    // else the first available version whose name starts with it ("3.1", "4").
+    std::string fsr_version = "auto";
     // What FSR needs about the frame and the camera.
     f32 frame_time_ms = 16.7f;
     f32 camera_near = 0.1f;
@@ -370,10 +373,14 @@ class DlssPass {
   using FfxCreateContext = int32_t (*)(void** context, void* desc, const void* allocation);
   using FfxDestroyContext = int32_t (*)(void** context, const void* allocation);
   using FfxDispatch = int32_t (*)(void** context, const void* desc);
+  using FfxQuery = int32_t (*)(void** context, void* desc);
   void* ffx_loader_ = nullptr;  // HMODULE
   FfxCreateContext ffx_create_ = nullptr;
   FfxDestroyContext ffx_destroy_ = nullptr;
   FfxDispatch ffx_dispatch_ = nullptr;
+  FfxQuery ffx_query_ = nullptr;
+  bool ffx_versions_logged_ = false;
+  std::string fsr_version_;  // gpu.d3d12.fsr_version the context was made with
   bool ffx_attempted_ = false;
   bool ffx_ready_ = false;
   void* fsr_context_ = nullptr;
