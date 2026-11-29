@@ -422,6 +422,11 @@ Result<void> SDL3UIDriver::Initialize(IDriverContext& context) {
   s.main_thread = std::this_thread::get_id();
   REX_TRY_VOID(context.GetSettingsRegistry().Register(*this));
   SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#if REX_PLATFORM_WIN32
+  // The window takes the executable's icon resource 1 when the title gives one.
+  SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");
+  SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
+#endif
   std::string driver = video_driver.Get();
 #if REX_PLATFORM_MAC
   if (driver.empty()) {

@@ -14,6 +14,7 @@
 #include "command/codegen_command.h"
 #include "command/init_command.h"
 #include "command/vfs_command.h"
+#include "command/xex_command.h"
 #include "command/list_command.h"
 #include "command/test_recompiler.h"
 #include "ui/ui.h"
@@ -120,6 +121,7 @@ int RunCLI(rex::codegen::ToolApp& tools, const rex::CLIArgList& args) {
   rexglue::cli::RegisterInit(app, ctx, pending);
   rexglue::cli::RegisterRecompileTests(app, ctx, pending);
   rexglue::cli::RegisterVFS(app, ctx, pending);
+  rexglue::cli::RegisterXEX(app, ctx, pending);
   rexglue::cli::RegisterList(app, ctx, pending);
 
   std::vector<std::string> reversed(args.GetAll().rbegin(), args.GetAll().rend());

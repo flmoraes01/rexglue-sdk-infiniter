@@ -10,7 +10,7 @@ target_link_libraries(rexglue-objects PRIVATE rexcodegen tomlplusplus)
 rex_target_pch(rexglue-objects <CLI/CLI.hpp>)
 
 add_executable(
-  rexglue main.cpp command/codegen_command.cpp command/vfs_command.cpp command/list_command.cpp
+  rexglue main.cpp command/codegen_command.cpp command/vfs_command.cpp command/xex_command.cpp command/list_command.cpp
           $<TARGET_OBJECTS:rexglue-objects>
 )
 
