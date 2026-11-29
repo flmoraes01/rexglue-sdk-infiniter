@@ -16,6 +16,7 @@
 
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/cas_cs.h"
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_color_scale_cs.h"
+#include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_unshrink_cs.h"
 #include <rex/gpu/upscaler_status.h>
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_inputs_cs.h"
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_motion_copy_cs.h"
@@ -168,6 +169,9 @@ bool DlssPass::Initialize(ID3D12Device* device) {
                                                              root_signature_.Get()));
   cas_pipeline_.Attach(objects::CreateComputePipeline(device, kCasCS, sizeof(kCasCS),
                                                       root_signature_.Get()));
+  unshrink_pipeline_.Attach(objects::CreateComputePipeline(device, kDlssUnshrinkCS,
+                                                           sizeof(kDlssUnshrinkCS),
+                                                           root_signature_.Get()));
   scale_pipeline_.Attach(objects::CreateComputePipeline(device, kDlssColorScaleCS,
                                                         sizeof(kDlssColorScaleCS),
                                                         root_signature_.Get()));
@@ -403,6 +407,9 @@ void DlssPass::Shutdown() {
   scene_hdr_.Reset();
   scene_ldr_.Reset();
   scale_pipeline_.Reset();
+  unshrink_pipeline_.Reset();
+  unshrink_source_.Reset();
+  unshrink_dest_.Reset();
   motion_copy_pipeline_.Reset();
   motion_debug_pipeline_.Reset();
   motion_stats_.Reset();
@@ -729,6 +736,114 @@ void DlssPass::CopySceneMotion(ID3D12GraphicsCommandList* command_list, ID3D12Re
     uav[i].UAV.pResource = written[i];
   }
   command_list->ResourceBarrier(3, uav);
+}
+
+void DlssPass::Unshrink(ID3D12GraphicsCommandList* command_list, ID3D12Resource* texture,
+                        D3D12_RESOURCE_STATES state, f32 ratio_x, f32 ratio_y, f32 offset_x,
+                        f32 offset_y) {
+  if (!available_ || !unshrink_pipeline_ || !texture) {
+    return;
+  }
+  const D3D12_RESOURCE_DESC desc = texture->GetDesc();
+  if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 ||
+      desc.DepthOrArraySize != 1) {
+    return;
+  }
+  const DXGI_FORMAT typed = TypedColorFormat(desc.Format);
+  D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
+  support.Format = typed;
+  if (FAILED(device_->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support,
+                                          sizeof(support))) ||
+      !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE)) {
+    if (!unshrink_format_warned_) {
+      unshrink_format_warned_ = true;
+      REXGPU_WARN("DLSS: a texture of format {} resolved from the smaller scene cannot be "
+                  "stretched back (no typed UAV)",
+                  static_cast<u32>(typed));
+    }
+    return;
+  }
+  auto matches = [&](ID3D12Resource* resource) {
+    if (!resource) {
+      return false;
+    }
+    const D3D12_RESOURCE_DESC have = resource->GetDesc();
+    return have.Width == desc.Width && have.Height == desc.Height && have.Format == desc.Format;
+  };
+  if (!matches(unshrink_source_.Get()) || !matches(unshrink_dest_.Get())) {
+    unshrink_source_.Reset();
+    unshrink_dest_.Reset();
+    D3D12_RESOURCE_DESC temp = desc;
+    temp.MipLevels = 1;
+    temp.Alignment = 0;
+    temp.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    temp.Flags = D3D12_RESOURCE_FLAG_NONE;
+    D3D12_RESOURCE_DESC dest = temp;
+    dest.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (FAILED(device_->CreateCommittedResource(
+            &objects::kHeapPropertiesDefault, D3D12_HEAP_FLAG_NONE, &temp,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&unshrink_source_))) ||
+        FAILED(device_->CreateCommittedResource(
+            &objects::kHeapPropertiesDefault, D3D12_HEAP_FLAG_NONE, &dest,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&unshrink_dest_)))) {
+      unshrink_source_.Reset();
+      unshrink_dest_.Reset();
+      return;
+    }
+  }
+  D3D12_TEXTURE_COPY_LOCATION texture_location = {};
+  texture_location.pResource = texture;
+  texture_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  texture_location.SubresourceIndex = 0;
+  D3D12_TEXTURE_COPY_LOCATION source_location = texture_location;
+  source_location.pResource = unshrink_source_.Get();
+  D3D12_TEXTURE_COPY_LOCATION dest_location = texture_location;
+  dest_location.pResource = unshrink_dest_.Get();
+  const D3D12_BOX box = {0, 0, 0, static_cast<UINT>(desc.Width), desc.Height, 1};
+
+  Barriers barriers;
+  barriers.Add(texture, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  barriers.Submit(command_list);
+  command_list->CopyTextureRegion(&source_location, 0, 0, 0, &texture_location, &box);
+  barriers.Add(texture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+  barriers.Add(unshrink_source_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, kShaderRead);
+  barriers.Submit(command_list);
+
+  D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
+  srv.Format = typed;
+  srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  srv.Texture2D.MipLevels = 1;
+  device_->CreateShaderResourceView(unshrink_source_.Get(), &srv, CpuDescriptor(kSlotUnshrinkSRV));
+  D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
+  uav.Format = typed;
+  uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+  device_->CreateUnorderedAccessView(unshrink_dest_.Get(), nullptr, &uav,
+                                     CpuDescriptor(kSlotUnshrinkUAV));
+  struct {
+    u32 size[2];
+    f32 ratio[2];
+    f32 offset[2];
+  } constants = {{static_cast<u32>(desc.Width), desc.Height}, {ratio_x, ratio_y},
+                 {offset_x, offset_y}};
+  ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
+  command_list->SetDescriptorHeaps(1, heaps);
+  command_list->SetComputeRootSignature(root_signature_.Get());
+  command_list->SetPipelineState(unshrink_pipeline_.Get());
+  command_list->SetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(u32), &constants, 0);
+  command_list->SetComputeRootDescriptorTable(1, GpuDescriptor(kSlotUnshrinkSRV));
+  command_list->SetComputeRootDescriptorTable(2, GpuDescriptor(kSlotUnshrinkUAV));
+  command_list->Dispatch((constants.size[0] + 7) / 8, (constants.size[1] + 7) / 8, 1);
+
+  barriers.Add(unshrink_dest_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+  barriers.Submit(command_list);
+  command_list->CopyTextureRegion(&texture_location, 0, 0, 0, &dest_location, &box);
+  barriers.Add(texture, D3D12_RESOURCE_STATE_COPY_DEST, state);
+  barriers.Add(unshrink_dest_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  barriers.Add(unshrink_source_.Get(), kShaderRead, D3D12_RESOURCE_STATE_COPY_DEST);
+  barriers.Submit(command_list);
 }
 
 void DlssPass::ScaleColor(ID3D12GraphicsCommandList* command_list, u32 source_slot, u32 x, u32 y,

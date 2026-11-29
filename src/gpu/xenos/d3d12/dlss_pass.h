@@ -146,6 +146,14 @@ class DlssPass {
   bool IsDlssSupported() const { return dlss_supported_; }
   // AMD FidelityFX loaded (FSR upscaling); tried on first use.
   bool IsFsrSupported();
+  /**
+   * Stretches the base level of a texture resolved from a scene pass drawn smaller back to its
+   * whole size, in place: texel x shows the squeezed image at ratio * x + offset (source pixels,
+   * from pixel edges). `state` is the texture's state, which it is left in.
+   */
+  void Unshrink(ID3D12GraphicsCommandList* command_list, ID3D12Resource* texture,
+                D3D12_RESOURCE_STATES state, f32 ratio_x, f32 ratio_y, f32 offset_x,
+                f32 offset_y);
   // Loads libxess.dll from next to the executable and checks a context can be made.
   bool IsXessSupported();
 
@@ -251,6 +259,9 @@ class DlssPass {
     kSlotMotionCopyReactiveUAV,
     kSlotDebugOutUAV,  // motion debug: u0, u1 (contiguous)
     kSlotDebugStatsUAV,
+    kSlotUnshrinkSRV,       // unshrink: t0 (t1, t2 unused)
+    kSlotUnshrinkUAV,       // unshrink: u0 (u1, u2 unused)
+    kSlotUnshrinkUAVSpare,
     kSlotSpareSRV,  // so a three-descriptor table may start at the last slots
     kSlotSpareSRV2,
     kSlotCount,
@@ -271,6 +282,11 @@ class DlssPass {
   Microsoft::WRL::ComPtr<ID3D12PipelineState> nr_prepare_pipeline_;
   Microsoft::WRL::ComPtr<ID3D12PipelineState> cas_pipeline_;
   Microsoft::WRL::ComPtr<ID3D12PipelineState> scale_pipeline_;
+  Microsoft::WRL::ComPtr<ID3D12PipelineState> unshrink_pipeline_;
+  // Unshrink's copy of the texture and its result, sized and typed like the last texture.
+  Microsoft::WRL::ComPtr<ID3D12Resource> unshrink_source_;
+  Microsoft::WRL::ComPtr<ID3D12Resource> unshrink_dest_;
+  bool unshrink_format_warned_ = false;
   // The scene as linear float (Inputs::color_scale above 1), and the result back in the scene's
   // own format before the copy into it.
   Microsoft::WRL::ComPtr<ID3D12Resource> scene_hdr_;

@@ -1866,6 +1866,13 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
       }
     }
   }
+  // A texture resolved from a scene pass drawn smaller: stretched back to its whole size.
+  if (level_first == 0) {
+    command_processor_.SubmitBarriers();
+    command_processor_.UnshrinkDlssTextureIfResolved(
+        texture_key.base_page << xenos::kTextureSubresourceAlignmentBytesLog2, width, height,
+        d3d12_texture.GetResource(), d3d12_texture.GetResourceState());
+  }
   if (gpu::ITextureLoadHook* hook = gpu::GetTextureLoadHook();
       hook != nullptr && level_first == 0 &&
       hook->WantsTexture(width, height, static_cast<u32>(guest_format))) {

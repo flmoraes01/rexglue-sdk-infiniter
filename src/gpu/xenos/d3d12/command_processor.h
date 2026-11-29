@@ -104,6 +104,13 @@ class D3D12CommandProcessor : public CommandProcessor {
   /** Runs DLSS on the scene render target when this resolve ends the title's 3D scene. */
   void RunDlssBeforeResolve(const draw_state::ResolveRequest& resolve_info);
 
+  /**
+   * Called by the texture cache when it loads a texture: one resolved from a scene pass drawn
+   * smaller (Super Resolution of a tiled scene) is stretched back to its whole size in place.
+   */
+  void UnshrinkDlssTextureIfResolved(u32 address, u32 width, u32 height, ID3D12Resource* texture,
+                                     D3D12_RESOURCE_STATES state);
+
   /** Texture mode: the guest address of the scene depth texture, where its resolves go. */
   void NoteDlssSceneDepthAddress(u32 address) { dlss_scene_depth_address_ = address; }
 
@@ -647,6 +654,22 @@ class D3D12CommandProcessor : public CommandProcessor {
   u32 dlss_tile_viewport_ = 0;
   // Probes DLSS, FSR and Neural Rendering at start for rex::gpu::GetUpscalerFeatureStatus.
   void ProbeUpscalers();
+  // Textures resolved from a scene pass drawn smaller (other than the scene texture), by guest
+  // address: draws that sample them with their own coordinates need them stretched back.
+  struct DlssUnshrink {
+    u32 width = 0, height = 0;  // guest pixels of the resolve
+    f32 ratio[2] = {1.0f, 1.0f};
+    f32 offset[2] = {};  // host pixels of the texture
+  };
+  std::unordered_map<u32, DlssUnshrink> dlss_unshrink_;
+  struct DlssUnshrinkCall {
+    D3D12CommandProcessor* processor;
+    ID3D12Resource* texture;
+    D3D12_RESOURCE_STATES state;
+    DlssUnshrink unshrink;
+  };
+  std::vector<std::unique_ptr<DlssUnshrinkCall>> dlss_unshrink_calls_;
+  static void DlssUnshrinkHostCall(void* user, ID3D12GraphicsCommandList* command_list);
   // The current draw's tile offset (host pixels). Needs dlss_tile_shrink_.
   f32 DlssTileShrinkOffset();
   // Where a scene resolve lands in the scene texture at `base` (guest pixels), false if not in it.

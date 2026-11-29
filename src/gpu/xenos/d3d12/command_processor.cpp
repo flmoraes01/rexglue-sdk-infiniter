@@ -3892,7 +3892,72 @@ void D3D12CommandProcessor::DlssMotionCopyHostCall(void* user,
                                              call.copy, call.scene_width, call.scene_height);
 }
 
+void D3D12CommandProcessor::UnshrinkDlssTextureIfResolved(u32 address, u32 width, u32 height,
+                                                          ID3D12Resource* texture,
+                                                          D3D12_RESOURCE_STATES state) {
+  const auto found = dlss_unshrink_.find(address);
+  if (found == dlss_unshrink_.end() || found->second.width != width ||
+      found->second.height != height) {
+    return;
+  }
+  auto call = std::make_unique<DlssUnshrinkCall>();
+  call->processor = this;
+  call->texture = texture;
+  call->state = state;
+  call->unshrink = found->second;
+  SubmitBarriers();
+  deferred_command_list_.HostCall(&DlssUnshrinkHostCall, call.get());
+  dlss_unshrink_calls_.push_back(std::move(call));
+  InvalidateCommandListState();
+}
+
+void D3D12CommandProcessor::DlssUnshrinkHostCall(void* user,
+                                                 ID3D12GraphicsCommandList* command_list) {
+  auto& call = *static_cast<DlssUnshrinkCall*>(user);
+  call.processor->dlss_pass_.Unshrink(command_list, call.texture, call.state,
+                                      call.unshrink.ratio[0], call.unshrink.ratio[1],
+                                      call.unshrink.offset[0], call.unshrink.offset[1]);
+}
+
 void D3D12CommandProcessor::RunDlssBeforeResolve(const draw_state::ResolveRequest& resolve_info) {
+  if (!resolve_info.IsCopyingDepth()) {
+    // A colour resolve of a scene pass drawn smaller into another texture than the scene's (an
+    // intermediate copy the title samples later, water reflecting the scene): remembered, so the
+    // texture is stretched back when it is loaded. Any other resolve there forgets it.
+    const DlssSceneTextureSpec& spec = GetDlssSceneTextureSpec();
+    const u32 dest = resolve_info.copy_dest_base;
+    const bool scene_texture =
+        spec.valid &&
+        static_cast<u32>(resolve_info.copy_dest_info.copy_dest_format) == spec.color_format &&
+        resolve_info.copy_dest_coordinate_info.pitch_aligned_div_32 * 32 == spec.width;
+    const draw_state::ResolveEDRAMLayout& edram = resolve_info.color_edram_info;
+    const bool shrunk_source =
+        dlss_tiled_shrink_ && dlss_ran_last_frame_ && !dlss_scene_done_ &&
+        !dlss_tile_shrink_.empty() &&
+        std::any_of(dlss_scene_targets_.begin(), dlss_scene_targets_.end(),
+                    [&](const std::pair<u32, u32>& t) {
+                      return t.first == static_cast<u32>(edram.format) &&
+                             (t.second == UINT32_MAX ||
+                              t.second == static_cast<u32>(edram.msaa_samples));
+                    });
+    if (!scene_texture && shrunk_source) {
+      const f32 scale_x = static_cast<f32>(render_target_cache_->GetDrawResolutionScaleX());
+      const f32 scale_y = static_cast<f32>(render_target_cache_->GetDrawResolutionScaleY());
+      const f32 edram_x = resolve_info.coordinate_info.edram_offset_x_div_8 * 8 * scale_x;
+      const f32 edram_y = resolve_info.coordinate_info.edram_offset_y_div_8 * 8 * scale_y;
+      DlssUnshrink unshrink;
+      unshrink.width = resolve_info.coordinate_info.width_div_8 * 8;
+      unshrink.height = resolve_info.height_div_8 * 8;
+      unshrink.ratio[0] = dlss_tile_ratio_[0];
+      unshrink.ratio[1] = dlss_tile_ratio_[1];
+      // The pass drew EDRAM column e at r e + c; the texture starts at the resolve's column.
+      unshrink.offset[0] = DlssTileShrinkOffset() + (dlss_tile_ratio_[0] - 1.0f) * edram_x;
+      unshrink.offset[1] = (dlss_tile_ratio_[1] - 1.0f) * edram_y;
+      dlss_unshrink_[dest] = unshrink;
+    } else {
+      dlss_unshrink_.erase(dest);
+    }
+  }
   if (const DlssSceneTextureSpec& spec = GetDlssSceneTextureSpec();
       spec.valid && resolve_info.IsCopyingDepth() &&
       static_cast<u32>(resolve_info.copy_dest_info.copy_dest_format) == spec.depth_format &&
@@ -4344,6 +4409,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
     deferred_command_list_.Reset();
     dlss_calls_.clear();
     dlss_motion_copy_calls_.clear();
+    dlss_unshrink_calls_.clear();
 
     ff_viewport_update_needed_ = true;
     ff_scissor_update_needed_ = true;
