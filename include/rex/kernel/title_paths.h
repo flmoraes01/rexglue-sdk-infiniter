@@ -24,6 +24,10 @@ class REX_KERNEL_API TitlePaths final : public SettingOwner {
               "Game files: a folder, mounted as game: read only unless game_writable is set, or "
               "a disc image (ISO), mounted read only",
               kUntilLaunch);
+  REX_SETTING(std::string, disc_roots, "",
+              "Every disc of a multi disc title in order, folders or disc images separated by |; "
+              "XamSwapDisc mounts the one the title asks for as game:",
+              kUntilLaunch);
   REX_SETTING(bool, game_writable, false, "Mount game: read write instead of read only",
               kUntilLaunch);
   REX_SETTING(std::filesystem::path, update_root, "", "Title update files, empty for none",

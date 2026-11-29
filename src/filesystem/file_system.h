@@ -40,6 +40,7 @@ class FileSystem final : public IFileSystem {
   [[nodiscard]] Result<void> ConfigureStandardMounts(const std::filesystem::path& game_root,
                                                      const std::filesystem::path& update_root,
                                                      MountFlags game_flags) override;
+  [[nodiscard]] Result<void> SwapGameRoot(const std::filesystem::path& game_root) override;
   void Clear() override;
   [[nodiscard]] Result<Opened> Open(std::string_view path, const OpenOptions& options) override;
   [[nodiscard]] Result<Opened> OpenRelative(IFile& root, std::string_view path,
@@ -73,6 +74,7 @@ class FileSystem final : public IFileSystem {
 
   mutable std::recursive_mutex mutex_;
   std::vector<std::shared_ptr<Provider>> providers_;
+  std::vector<std::shared_ptr<Provider>> retired_;  // replaced game partitions, see SwapGameRoot
   std::vector<std::pair<std::string, std::string>> links_;
 };
 

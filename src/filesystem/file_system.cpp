@@ -329,30 +329,38 @@ std::optional<std::string> FileSystem::FindLink(std::string_view path) const {
   return it->second;
 }
 
+namespace {
+
+// The game partition for a folder of game files, or for a disc image mounted read only without
+// extracting it.
+Result<MountEntry> GameMountEntry(const std::filesystem::path& game_root, MountFlags game_flags) {
+  std::error_code ec;
+  const std::filesystem::path game_path = std::filesystem::absolute(game_root, ec);
+  const bool folder = std::filesystem::is_directory(game_path, ec);
+  if (game_root.empty() || (!folder && !std::filesystem::is_regular_file(game_path, ec))) {
+    return Err<MountEntry>(
+        BuildError(FileSystemError::kNotFound,
+                   std::format("game_data_root '{}' is not a folder or a disc image",
+                               string::PathToUTF8(game_root))));
+  }
+  if (folder) {
+    return MountEntry{std::string(kGamePartition), ProviderType::kHostDirectory, game_path,
+                      game_flags, {}};
+  }
+  return MountEntry{std::string(kGamePartition), ProviderType::kDiscImage, game_path,
+                    MountFlags::kNone, {}};
+}
+
+}  // namespace
+
 Result<void> FileSystem::ConfigureStandardMounts(const std::filesystem::path& game_root,
                                                  const std::filesystem::path& update_root,
                                                  MountFlags game_flags) {
   std::lock_guard lock(mutex_);
   Clear();
   std::error_code ec;
-  const std::filesystem::path game_path = std::filesystem::absolute(game_root, ec);
-  // A folder of game files, or a disc image file mounted read only without extracting it.
-  const bool folder = std::filesystem::is_directory(game_path, ec);
-  if (game_root.empty() || (!folder && !std::filesystem::is_regular_file(game_path, ec))) {
-    return Err(BuildError(FileSystemError::kNotFound,
-                          std::format("game_data_root '{}' is not a folder or a disc image",
-                                      string::PathToUTF8(game_root))));
-  }
-  if (folder) {
-    REX_TRY_VOID(Mount(
-        {std::string(kGamePartition), ProviderType::kHostDirectory, game_path, game_flags, {}}));
-  } else {
-    REX_TRY_VOID(Mount({std::string(kGamePartition),
-                        ProviderType::kDiscImage,
-                        game_path,
-                        MountFlags::kNone,
-                        {}}));
-  }
+  REX_TRY(MountEntry game, GameMountEntry(game_root, game_flags));
+  REX_TRY_VOID(Mount(game));
   REX_TRY_VOID(Link("game:", kGamePartition));
   REX_TRY_VOID(Link("d:", kGamePartition));
 
@@ -378,9 +386,27 @@ Result<void> FileSystem::ConfigureStandardMounts(const std::filesystem::path& ga
                 {"\\Partition0", "\\Cache0", "\\Cache1"}});
 }
 
+Result<void> FileSystem::SwapGameRoot(const std::filesystem::path& game_root) {
+  std::lock_guard lock(mutex_);
+  const auto it = std::ranges::find_if(providers_, [](const auto& provider) {
+    return string::utf8_equal_case(provider->GetMountPath(), kGamePartition);
+  });
+  if (it == providers_.end()) {
+    return Err(BuildError(FileSystemError::kNoMount, "the game partition is not mounted"));
+  }
+  REX_TRY(MountEntry game, GameMountEntry(game_root, (*it)->GetEntry().flags));
+  REX_TRY(std::unique_ptr<Provider> provider, CreateProvider(game));
+  // Files the title still holds keep reading the old disc: its provider stays until Clear.
+  retired_.push_back(std::move(*it));
+  *it = std::move(provider);
+  REXFS_INFO("game partition now '{}'", string::PathToUTF8(game.source));
+  return Ok();
+}
+
 void FileSystem::Clear() {
   std::lock_guard lock(mutex_);
   providers_.clear();
+  retired_.clear();
   links_.clear();
 }
 

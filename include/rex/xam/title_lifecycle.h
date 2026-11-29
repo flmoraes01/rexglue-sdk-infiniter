@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <vector>
 
 #include <rex/kernel/types/content.h>
 #include <rex/memory/mapped_ptr.h>
@@ -56,10 +57,12 @@ struct XAMKernelInterfaces {
   filesystem::IFileSystemFactory& file_system_factory; /**< Opens content packages and XDBF data. */
   rex::memory::GuestMembase membase;
   std::filesystem::path user_data_root; /**< Root of the per user data, empty when there is none. */
+  /** Every disc of a multi disc title in order (title.disc_roots), empty for a single disc. */
+  std::vector<std::filesystem::path> disc_roots;
 };
 
 /** Title load and unload calls from the kernel to XAM. */
-REX_DECLARE_INTERFACE(IXAMTitleLifecycle, 2)
+REX_DECLARE_INTERFACE(IXAMTitleLifecycle, 3)
   virtual ~IXAMTitleLifecycle() = default;
 
   /**

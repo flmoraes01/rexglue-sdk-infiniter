@@ -391,6 +391,30 @@ REX_TEST_CASE("A disc image as the game root mounts game and d read only",
   CHECK(CodeOf(not_a_disc.error()) == FileSystemError::kCorrupt);
 }
 
+REX_TEST_CASE("Swapping the game root switches discs and keeps open files",
+              "[filesystem][mounts]") {
+  Fixture fixture;
+  auto early = fixture.GetFileSystem().SwapGameRoot(fixture.GetTemp() / "game");
+  REQUIRE_FALSE(early);
+  CHECK(CodeOf(early.error()) == FileSystemError::kNoMount);
+
+  WriteHost(fixture.GetTemp() / "game" / "disc.txt", "one");
+  REQUIRE(fixture.GetFileSystem().ConfigureStandardMounts(fixture.GetTemp() / "game", {},
+                                                          MountFlags::kNone));
+  auto held = fixture.Open("game:\\disc.txt");
+
+  REQUIRE(fixture.GetFileSystem().SwapGameRoot(rex::test::GetFixtureFolder() / "gdfx.iso"));
+  CHECK(ReadText(*fixture.Open("game:\\a.txt").file) == "alpha\n");
+  CHECK(ReadText(*fixture.Open("d:\\a.txt").file) == "alpha\n");
+  CHECK(OpenError(fixture, "game:\\disc.txt", {}) == FileSystemError::kNotFound);
+  CHECK(ReadText(*held.file) == "one");
+
+  auto missing = fixture.GetFileSystem().SwapGameRoot(fixture.GetTemp() / "missing");
+  REQUIRE_FALSE(missing);
+  CHECK(CodeOf(missing.error()) == FileSystemError::kNotFound);
+  CHECK(ReadText(*fixture.Open("game:\\a.txt").file) == "alpha\n");
+}
+
 REX_TEST_CASE("the game partition is read only", "[filesystem][mounts]") {
   Fixture fixture;
   std::filesystem::create_directories(fixture.GetTemp() / "game");

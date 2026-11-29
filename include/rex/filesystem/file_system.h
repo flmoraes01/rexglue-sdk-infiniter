@@ -86,6 +86,15 @@ class IFileSystem : public NonCopyable {
       const std::filesystem::path& game_root, const std::filesystem::path& update_root,
       MountFlags game_flags) = 0;
 
+  /**
+   * Mounts another disc of a multi disc title as the game partition (XamSwapDisc). Files open on
+   * the previous disc keep reading it.
+   *
+   * @param game_root The host folder or GDFX disc image of the disc.
+   * @return kNoMount before ConfigureStandardMounts, kNotFound or kCorrupt for a bad game_root.
+   */
+  [[nodiscard]] virtual Result<void> SwapGameRoot(const std::filesystem::path& game_root) = 0;
+
   /** Removes every mount and every link. */
   virtual void Clear() = 0;
 

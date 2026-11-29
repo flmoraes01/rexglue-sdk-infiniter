@@ -41,7 +41,9 @@
 #include <format>
 #include <rex/kernel/thread_state.h>
 #include <rex/kernel/types/xex.h>
+#include <rex/kernel/object/event_object.h>
 #include <rex/kernel/object/object_table.h>
+#include <rex/filesystem/file_system.h>
 #include "xam/xam_bodies.h"
 
 namespace rex {
@@ -410,9 +412,32 @@ u32 XamLoaderGetDvdTrayState_entry(MappedU32 out_state) {
   return kernel::X_STATUS_SUCCESS;
 }
 
-u32 XamSwapDisc_entry(u32 disc_number) {
-  REX_XAM_STUB("XamSwapDisc({})", static_cast<u32>(disc_number));
-  return kernel::X_STATUS_SUCCESS;
+// MDISC: the title asks for another disc and waits on completion_event (a KEVENT address, 0 for
+// none). The disc comes from title.disc_roots and replaces the game partition at once, with no
+// prompt. Without the disc the title stays on the current one, as Xenia does.
+u32 XamSwapDisc_entry(u32 disc_number, u32 completion_event, u32 error_string) {
+  (void)error_string;
+  const XAMTitle& title = CurrentTitle();
+  if (disc_number == 0) {
+    return kernel::X_ERROR_INVALID_PARAMETER;
+  }
+  if (disc_number > title.disc_roots.size()) {
+    REXXAM_WARN("XamSwapDisc({}): title.disc_roots names no such disc, the disc stays",
+                disc_number);
+  } else if (auto swapped = title.file_system.SwapGameRoot(title.disc_roots[disc_number - 1]);
+             !swapped) {
+    REXXAM_ERROR("XamSwapDisc({}): {}", disc_number, swapped.error().message);
+  } else {
+    REXXAM_INFO("XamSwapDisc({}): disc {} mounted", disc_number, disc_number);
+  }
+  if (completion_event) {
+    if (auto event = title.objects.Resolve<kernel::IGuestEvent>(completion_event)) {
+      event->Set();
+    } else {
+      REXXAM_WARN("XamSwapDisc({}): no event at {:08X}", disc_number, completion_event);
+    }
+  }
+  return kernel::X_ERROR_SUCCESS;
 }
 
 }  // namespace xam

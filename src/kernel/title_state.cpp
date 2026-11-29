@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <format>
@@ -23,6 +24,7 @@
 #include <rex/kernel/kernel_settings.h>
 #include <rex/kernel/title_exit.h>
 #include <rex/setting.h>
+#include <rex/string/text.h>
 #include <rex/kernel/guest_allocator.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/object/kernel_thread.h>
@@ -786,6 +788,15 @@ Result<void> TitleState::CreateXAM() {
   if (!user_data_root.empty()) {
     user_data_root = std::filesystem::absolute(user_data_root);
   }
+  std::vector<std::filesystem::path> disc_roots;
+  const std::string discs = GetTitlePaths().disc_roots.Get();
+  for (size_t start = 0; start < discs.size();) {
+    const size_t end = std::min(discs.find('|', start), discs.size());
+    if (end > start) {
+      disc_roots.push_back(string::to_path(std::string_view(discs).substr(start, end - start)));
+    }
+    start = end + 1;
+  }
   xam_ = GetKernelServices()->xam;
   xam_managers_ = GetKernelServices()->managers;
   if (auto attached = xam_->AttachTitle(rex::xam::XAMKernelInterfaces{
@@ -797,6 +808,7 @@ Result<void> TitleState::CreateXAM() {
           .file_system_factory = *GetKernelServices()->file_system,
           .membase = memory_->GetMembase(),
           .user_data_root = std::move(user_data_root),
+          .disc_roots = std::move(disc_roots),
       });
       !attached) {
     return attached;
