@@ -78,6 +78,7 @@ class DlssPass {
     u32 quality = 5;   // NVSDK_NGX_PerfQuality_Value: 5 DLAA, 2 quality, 1 balanced, 0 performance
     u32 preset = 0;    // NVSDK_NGX_DLSS_Hint_Render_Preset, 0 = default
     bool fsr = false;  // AMD FSR instead of DLSS as the upscaler (any GPU)
+    bool xess = false;  // Intel XeSS instead of DLSS as the upscaler (any GPU)
     // FSR version: "auto" lets the FidelityFX loader pick (FSR 4 on AMD RDNA 4, else FSR 3.1),
     // else the first available version whose name starts with it ("3.1", "4").
     std::string fsr_version = "auto";
@@ -145,6 +146,8 @@ class DlssPass {
   bool IsDlssSupported() const { return dlss_supported_; }
   // AMD FidelityFX loaded (FSR upscaling); tried on first use.
   bool IsFsrSupported();
+  // Loads libxess.dll from next to the executable and checks a context can be made.
+  bool IsXessSupported();
 
   /**
    * Loads the Neural Rendering model through its caller-gate forwarder (both next to the
@@ -367,6 +370,7 @@ class DlssPass {
     void* nr;
     u32 frames_left;
     void* fsr = nullptr;  // ffxContext
+    void* xess = nullptr;  // xess_context_handle_t
   };
 
   // AMD FidelityFX API, loaded from amd_fidelityfx_loader_dx12.dll next to the executable.
@@ -385,6 +389,29 @@ class DlssPass {
   bool ffx_ready_ = false;
   void* fsr_context_ = nullptr;
   DlssKey fsr_key_{};
+
+  // Intel XeSS, loaded from libxess.dll next to the executable.
+  using XessCreate = int32_t (*)(ID3D12Device* device, void** context);
+  using XessInit = int32_t (*)(void* context, const void* params);
+  using XessExecute = int32_t (*)(void* context, ID3D12GraphicsCommandList* list,
+                                  const void* params);
+  using XessDestroy = int32_t (*)(void* context);
+  using XessForceLegacy = int32_t (*)(void* context, bool force);
+  using XessGetVersion = int32_t (*)(void* version);
+  bool EnsureXessContext(const Inputs& inputs);
+  bool DispatchXess(ID3D12GraphicsCommandList* command_list, const Inputs& inputs,
+                    ID3D12Resource* color, u32 color_x, u32 color_y);
+  void* xess_library_ = nullptr;  // HMODULE
+  XessCreate xess_create_ = nullptr;
+  XessInit xess_init_ = nullptr;
+  XessExecute xess_execute_ = nullptr;
+  XessDestroy xess_destroy_ = nullptr;
+  XessForceLegacy xess_force_legacy_ = nullptr;
+  bool xess_attempted_ = false;
+  bool xess_ready_ = false;
+  std::string xess_version_;
+  void* xess_context_ = nullptr;
+  DlssKey xess_key_{};
   std::vector<RetiredFeature> retired_;
 };
 

@@ -92,9 +92,10 @@ class D3D12Settings : public SettingOwner {
               "Present through AMD's frame generation swap chain when FidelityFX is available, so "
               "frame generation can be switched at run time", kRestart);
   REX_SETTING(std::string, upscaler, "dlss",
-              "Upscaler for the dlaa/quality/balanced/performance modes: dlss (NVIDIA RTX) or fsr "
+              "Upscaler for the dlaa/quality/balanced/performance modes: dlss (NVIDIA RTX), fsr "
               "(AMD FSR, any GPU; needs amd_fidelityfx_loader_dx12.dll and "
-              "amd_fidelityfx_upscaler_dx12.dll next to the executable)");
+              "amd_fidelityfx_upscaler_dx12.dll next to the executable) or xess (Intel XeSS, "
+              "any GPU; needs libxess.dll next to the executable)");
   REX_SETTING(std::string, fsr_version, "auto",
               "FSR version: auto (the FidelityFX loader picks: FSR 4 on AMD RDNA 4, else FSR 3.1) "
               "or the start of a version name the GPU offers, such as 3.1 or 4 (logged at start)");

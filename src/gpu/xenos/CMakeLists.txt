@@ -231,6 +231,14 @@ if (REXGLUE_GPU_D3D12)
     target_compile_definitions(rexgpu-xenos-d3d12 PRIVATE REX_FFX=1)
     message(STATUS "FSR: enabled from ${REXGLUE_FFX_SDK}")
   endif ()
+  # Intel XeSS: point REXGLUE_XESS_SDK at a checkout of github.com/intel/xess. Only its headers
+  # are used; libxess.dll is loaded at run time from next to the executable.
+  set(REXGLUE_XESS_SDK "" CACHE PATH "Intel XeSS SDK directory (optional)")
+  if (REXGLUE_XESS_SDK AND EXISTS "${REXGLUE_XESS_SDK}/inc/xess/xess_d3d12.h")
+    target_include_directories(rexgpu-xenos-d3d12 PRIVATE "${REXGLUE_XESS_SDK}/inc")
+    target_compile_definitions(rexgpu-xenos-d3d12 PRIVATE REX_XESS=1)
+    message(STATUS "XeSS: enabled from ${REXGLUE_XESS_SDK}")
+  endif ()
   # NVIDIA Streamline (DLSS frame generation): point REXGLUE_STREAMLINE_SDK at an unpacked
   # Streamline SDK release. Only its headers are used; sl.interposer.dll is loaded at run time.
   set(REXGLUE_STREAMLINE_SDK "" CACHE PATH "NVIDIA Streamline SDK directory (optional)")

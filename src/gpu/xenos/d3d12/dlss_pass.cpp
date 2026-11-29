@@ -36,6 +36,11 @@
 #include <ffx_upscale.h>
 #endif
 
+#if REX_XESS
+#include <xess/xess.h>
+#include <xess/xess_d3d12.h>
+#endif
+
 #if REX_DLSS
 // NVSDK_NGX_FAILED compares an unsigned mask with the result enum.
 #pragma clang diagnostic ignored "-Wsign-compare"
@@ -337,6 +342,9 @@ void DlssPass::AgeRetiredFeatures(bool release_all) {
       if (retired.fsr && ffx_destroy_) {
         ffx_destroy_(&retired.fsr, nullptr);
       }
+      if (retired.xess && xess_destroy_) {
+        xess_destroy_(retired.xess);
+      }
       retired_.erase(retired_.begin() + static_cast<std::ptrdiff_t>(i));
     } else {
       --retired.frames_left;
@@ -360,6 +368,11 @@ void DlssPass::Shutdown() {
     fsr_context_ = nullptr;
   }
   fsr_key_ = {};
+  if (xess_context_) {
+    retired_.push_back({nullptr, nullptr, 0, nullptr, xess_context_});
+    xess_context_ = nullptr;
+  }
+  xess_key_ = {};
   AgeRetiredFeatures(true);
   feature_key_ = {};
   nr_ready_ = false;
@@ -1227,6 +1240,140 @@ bool DlssPass::IsFsrSupported() {
 #endif
 }
 
+bool DlssPass::IsXessSupported() {
+#if REX_XESS
+  if (xess_attempted_) {
+    return xess_ready_;
+  }
+  xess_attempted_ = true;
+  wchar_t exe_path[MAX_PATH] = {};
+  GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+  std::wstring directory(exe_path);
+  directory.resize(directory.find_last_of(L"\\/") + 1);
+  HMODULE library = LoadLibraryW((directory + L"libxess.dll").c_str());
+  if (!library) {
+    REXGPU_WARN("XeSS: libxess.dll is missing next to the executable");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kUnavailable, "libxess.dll (Intel XeSS, not included) is not next to the executable");
+    return false;
+  }
+  xess_library_ = library;
+  xess_create_ = reinterpret_cast<XessCreate>(GetProcAddress(library, "xessD3D12CreateContext"));
+  xess_init_ = reinterpret_cast<XessInit>(GetProcAddress(library, "xessD3D12Init"));
+  xess_execute_ = reinterpret_cast<XessExecute>(GetProcAddress(library, "xessD3D12Execute"));
+  xess_destroy_ = reinterpret_cast<XessDestroy>(GetProcAddress(library, "xessDestroyContext"));
+  xess_force_legacy_ =
+      reinterpret_cast<XessForceLegacy>(GetProcAddress(library, "xessForceLegacyScaleFactors"));
+  auto get_version = reinterpret_cast<XessGetVersion>(GetProcAddress(library, "xessGetVersion"));
+  if (!xess_create_ || !xess_init_ || !xess_execute_ || !xess_destroy_) {
+    REXGPU_WARN("XeSS: libxess.dll lacks its entry points");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kUnavailable, "libxess.dll is not an XeSS library this build understands");
+    return false;
+  }
+  xess_version_t version = {};
+  if (get_version && get_version(&version) == XESS_RESULT_SUCCESS) {
+    xess_version_ = std::format("{}.{}.{}", version.major, version.minor, version.patch);
+  }
+  // A context shows whether this GPU runs XeSS (Shader Model 6.4 with DP4a, or Intel XMX).
+  void* context = nullptr;
+  const int32_t result = xess_create_(device_, &context);
+  if (result != XESS_RESULT_SUCCESS || !context) {
+    REXGPU_WARN("XeSS: no context on this GPU ({})", result);
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kUnavailable, "This GPU or driver does not run XeSS");
+    return false;
+  }
+  xess_destroy_(context);
+  xess_ready_ = true;
+  REXGPU_INFO("XeSS: libxess {} loaded", xess_version_);
+  rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kAvailable, {}, "XeSS " + xess_version_);
+  return true;
+#else
+  rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kUnavailable, "This build has no XeSS (built without the XeSS SDK)");
+  return false;
+#endif
+}
+
+bool DlssPass::EnsureXessContext(const Inputs& inputs) {
+#if REX_XESS
+  // The quality setting only bounds the input size; the legacy factors (1.5, 1.7, 2, 3) are the
+  // ones of the quality modes here, and DLAA is XeSS's native anti-aliasing.
+  const f32 ratio = static_cast<f32>(inputs.render_width) / static_cast<f32>(inputs.width);
+  const xess_quality_settings_t quality = ratio > 0.99f   ? XESS_QUALITY_SETTING_AA
+                                          : ratio > 0.62f ? XESS_QUALITY_SETTING_QUALITY
+                                          : ratio > 0.54f ? XESS_QUALITY_SETTING_BALANCED
+                                          : ratio > 0.42f ? XESS_QUALITY_SETTING_PERFORMANCE
+                                                          : XESS_QUALITY_SETTING_ULTRA_PERFORMANCE;
+  const bool hdr = textures_chain_format_ == DXGI_FORMAT_R16G16B16A16_FLOAT;
+  const DlssKey key = {inputs.width, inputs.height, 0, 0, static_cast<u32>(quality), 0, hdr};
+  if (xess_context_ && xess_key_ == key) {
+    return true;
+  }
+  if (xess_context_) {
+    retired_.push_back({nullptr, nullptr, kRetireFrames, nullptr, xess_context_});
+    xess_context_ = nullptr;
+  }
+  void* context = nullptr;
+  if (xess_create_(device_, &context) != XESS_RESULT_SUCCESS || !context) {
+    REXGPU_WARN("XeSS: cannot create a context");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kUnavailable, "XeSS could not start (see the log)");
+    return false;
+  }
+  if (xess_force_legacy_) {
+    xess_force_legacy_(context, true);
+  }
+  xess_d3d12_init_params_t init = {};
+  init.outputResolution = {inputs.width, inputs.height};
+  init.qualitySetting = quality;
+  // Motion is in render pixels from the current to the previous position, like DLSS's; the
+  // reactive mask is always written (zero without one).
+  init.initFlags = XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK | (hdr ? 0 : XESS_INIT_FLAG_LDR_INPUT_COLOR);
+  const int32_t result = xess_init_(context, &init);
+  if (result != XESS_RESULT_SUCCESS) {
+    REXGPU_WARN("XeSS: cannot initialize at {}x{} quality {} ({})", inputs.width,
+                inputs.height, static_cast<int>(quality), result);
+    xess_destroy_(context);
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kUnavailable, "XeSS could not start at this resolution or mode (see the log)");
+    return false;
+  }
+  xess_context_ = context;
+  xess_key_ = key;
+  REXGPU_INFO("XeSS: {} for {}x{}, quality {}{}", xess_version_, inputs.width, inputs.height,
+              static_cast<int>(quality), hdr ? ", HDR" : "");
+  return true;
+#else
+  (void)inputs;
+  return false;
+#endif
+}
+
+bool DlssPass::DispatchXess(ID3D12GraphicsCommandList* command_list, const Inputs& inputs,
+                            ID3D12Resource* color, u32 color_x, u32 color_y) {
+#if REX_XESS
+  xess_d3d12_execute_params_t params = {};
+  params.pColorTexture = color;
+  params.pVelocityTexture = motion_out_.Get();
+  params.pDepthTexture = depth_out_.Get();
+  params.pResponsivePixelMaskTexture = reactive_out_.Get();
+  params.pOutputTexture = color_out_.Get();
+  params.jitterOffsetX = inputs.jitter_x;
+  params.jitterOffsetY = inputs.jitter_y;
+  params.exposureScale = 1.0f;
+  params.resetHistory = inputs.reset ? 1 : 0;
+  params.inputWidth = inputs.render_width;
+  params.inputHeight = inputs.render_height;
+  params.inputColorBase = {color_x, color_y};
+  const int32_t result = xess_execute_(xess_context_, command_list, &params);
+  if (result != XESS_RESULT_SUCCESS) {
+    REXGPU_WARN("XeSS: execution failed ({}), the upscaler is off", result);
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kXess, rex::gpu::UpscalerFeatureState::kUnavailable, "XeSS failed while running (see the log)");
+    return false;
+  }
+  return true;
+#else
+  (void)command_list, (void)inputs, (void)color, (void)color_x, (void)color_y;
+  return false;
+#endif
+}
+
 bool DlssPass::EnsureFsrContext(const Inputs& inputs) {
 #if REX_FFX
   // The context is sized for the largest rendered and output sizes; the quality mode only
@@ -1461,15 +1608,17 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
   }
   const bool fsr = !smaa && inputs.dlss && inputs.fsr && IsFsrSupported() &&
                    EnsureFsrContext(inputs);
-  const bool dlss = !smaa && inputs.dlss && !inputs.fsr && dlss_supported_ &&
+  const bool xess = !smaa && inputs.dlss && inputs.xess && IsXessSupported() &&
+                    EnsureXessContext(inputs);
+  const bool dlss = !smaa && inputs.dlss && !inputs.fsr && !inputs.xess && dlss_supported_ &&
                     EnsureDlssFeature(command_list, inputs);
-  if (!smaa && inputs.dlss && !fsr && !dlss) {
+  if (!smaa && inputs.dlss && !fsr && !xess && !dlss) {
     // The chosen upscaler is not available here; the caller stops shrinking the scene.
     failed_ = true;
     return;
   }
   // Neural Rendering runs on the rendered scene (before anti-aliasing) or on its output.
-  const bool nr_before = nr && (inputs.nr.before_dlss || (!dlss && !fsr && !smaa));
+  const bool nr_before = nr && (inputs.nr.before_dlss || (!dlss && !fsr && !xess && !smaa));
   const u32 nr_width = nr_before ? inputs.render_width : inputs.width;
   const u32 nr_height = nr_before ? inputs.render_height : inputs.height;
   u32 nr_model_width = 0, nr_model_height = 0;
@@ -1717,6 +1866,18 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
       color_out_read = true;
       current = color_out_.Get();
       current_slot = kSlotColorOutSRV;
+    }
+  } else if (xess) {
+    if (!DispatchXess(command_list, inputs, current, current_x, current_y)) {
+      failed_ = true;
+    } else {
+      // XeSS binds its own descriptor heaps; the passes after it set theirs again.
+      barriers.Add(color_out_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kShaderRead);
+      barriers.Submit(command_list);
+      color_out_read = true;
+      current = color_out_.Get();
+      current_slot = kSlotColorOutSRV;
+      current_x = current_y = 0;
     }
   } else if (smaa) {
     RunSmaa(command_list, current, kShaderRead, current_x, current_y, inputs.width,

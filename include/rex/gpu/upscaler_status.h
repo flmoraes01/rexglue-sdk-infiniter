@@ -19,6 +19,7 @@ enum class UpscalerFeature : u8 {
   kDlss,             /**< NVIDIA DLSS (Super Resolution and DLAA). */
   kFsr,              /**< AMD FSR through the FidelityFX loader. */
   kNeuralRendering,  /**< NVIDIA DLSS Neural Rendering. */
+  kXess,             /**< Intel XeSS Super Resolution. */
   kCount,
 };
 

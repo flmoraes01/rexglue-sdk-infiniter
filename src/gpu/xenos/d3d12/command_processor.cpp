@@ -1557,11 +1557,12 @@ bool D3D12CommandProcessor::SetupContext() {
 
 void D3D12CommandProcessor::ProbeUpscalers() {
   // Once at start, so the title's options show what this machine offers (and why not) before a
-  // feature is chosen. DLSS and FSR load their libraries; Neural Rendering only checks its files,
+  // feature is chosen. DLSS, FSR and XeSS load their libraries; Neural Rendering only checks its files,
   // as loading the model is heavy.
   dlss_initialize_attempted_ = true;
   dlss_pass_.Initialize(GetD3D12Provider().GetDevice());
   dlss_pass_.IsFsrSupported();
+  dlss_pass_.IsXessSupported();
   wchar_t exe_path[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
   const std::filesystem::path directory = std::filesystem::path(exe_path).parent_path();
@@ -3505,6 +3506,9 @@ bool D3D12CommandProcessor::IsDlssCameraCut(const std::array<f32, 16>& reproject
 }
 
 bool D3D12CommandProcessor::IsUpscalerSupported() {
+  if (GetD3D12Settings().upscaler.Get() == "xess") {
+    return dlss_pass_.IsXessSupported();
+  }
   return GetD3D12Settings().upscaler.Get() == "fsr" ? dlss_pass_.IsFsrSupported()
                                                      : dlss_pass_.IsDlssSupported();
 }
@@ -3947,6 +3951,7 @@ void D3D12CommandProcessor::RecordDlssCall(std::unique_ptr<DlssCall> call) {
   dlss_ran_this_frame_ = true;
   const DlssMode mode = GetDlssMode();
   inputs.fsr = settings.upscaler.Get() == "fsr";
+  inputs.xess = settings.upscaler.Get() == "xess";
   inputs.fsr_version = settings.fsr_version.Get();
   inputs.dlss = mode.dlss && IsUpscalerSupported();
   inputs.frame_time_ms = dlss_frame_time_ms_;
