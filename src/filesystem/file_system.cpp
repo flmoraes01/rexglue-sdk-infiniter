@@ -336,13 +336,23 @@ Result<void> FileSystem::ConfigureStandardMounts(const std::filesystem::path& ga
   Clear();
   std::error_code ec;
   const std::filesystem::path game_path = std::filesystem::absolute(game_root, ec);
-  if (game_root.empty() || !std::filesystem::is_directory(game_path, ec)) {
-    return Err(BuildError(
-        FileSystemError::kNotFound,
-        std::format("game_data_root '{}' is not a folder", string::PathToUTF8(game_root))));
+  // A folder of game files, or a disc image file mounted read only without extracting it.
+  const bool folder = std::filesystem::is_directory(game_path, ec);
+  if (game_root.empty() || (!folder && !std::filesystem::is_regular_file(game_path, ec))) {
+    return Err(BuildError(FileSystemError::kNotFound,
+                          std::format("game_data_root '{}' is not a folder or a disc image",
+                                      string::PathToUTF8(game_root))));
   }
-  REX_TRY_VOID(Mount(
-      {std::string(kGamePartition), ProviderType::kHostDirectory, game_path, game_flags, {}}));
+  if (folder) {
+    REX_TRY_VOID(Mount(
+        {std::string(kGamePartition), ProviderType::kHostDirectory, game_path, game_flags, {}}));
+  } else {
+    REX_TRY_VOID(Mount({std::string(kGamePartition),
+                        ProviderType::kDiscImage,
+                        game_path,
+                        MountFlags::kNone,
+                        {}}));
+  }
   REX_TRY_VOID(Link("game:", kGamePartition));
   REX_TRY_VOID(Link("d:", kGamePartition));
 

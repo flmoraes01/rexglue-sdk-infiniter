@@ -21,7 +21,9 @@ namespace rex::kernel {
 class REX_KERNEL_API TitlePaths final : public SettingOwner {
  public:
   REX_SETTING(std::filesystem::path, game_root, "",
-              "Game files, mounted as game:, read only unless game_writable is set", kUntilLaunch);
+              "Game files: a folder, mounted as game: read only unless game_writable is set, or "
+              "a disc image (ISO), mounted read only",
+              kUntilLaunch);
   REX_SETTING(bool, game_writable, false, "Mount game: read write instead of read only",
               kUntilLaunch);
   REX_SETTING(std::filesystem::path, update_root, "", "Title update files, empty for none",

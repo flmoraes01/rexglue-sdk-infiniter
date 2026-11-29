@@ -78,9 +78,9 @@ class IFileSystem : public NonCopyable {
   /**
    * Replaces the table with the standard game, update and Harddisk0 mounts.
    *
-   * @param game_root The host folder of the game files.
+   * @param game_root The host folder of the game files, or a GDFX disc image mounted read only.
    * @param update_root The host folder of the title update files, empty for none.
-   * @return kNotFound when game_root is empty or not a folder.
+   * @return kNotFound when game_root is empty or neither a folder nor a file.
    */
   [[nodiscard]] virtual Result<void> ConfigureStandardMounts(
       const std::filesystem::path& game_root, const std::filesystem::path& update_root,
