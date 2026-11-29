@@ -13,6 +13,7 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
+#include <format>
 #include <memory>
 #include <utility>
 
@@ -247,6 +248,24 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
                    output_desc.MaxLuminance, output_desc.MaxFullFrameLuminance);
       } else {
         REXUI_INFO("D3D12Presenter: HDR requested but the display is not in HDR mode, SDR output");
+      }
+    }
+    // Whether HDR output can run on this display, for the title's options (whatever was asked).
+    {
+      Microsoft::WRL::ComPtr<IDXGIOutput> output;
+      Microsoft::WRL::ComPtr<IDXGIOutput6> output_6;
+      DXGI_OUTPUT_DESC1 output_desc;
+      if (SUCCEEDED(paint_context_.swap_chain->GetContainingOutput(&output)) &&
+          SUCCEEDED(output.As(&output_6)) && SUCCEEDED(output_6->GetDesc1(&output_desc))) {
+        if (output_desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) {
+          SetUpscalerFeatureStatus(UpscalerFeature::kHdrOutput, UpscalerFeatureState::kAvailable,
+                                   {}, std::format("{:.0f} nits", output_desc.MaxLuminance));
+        } else {
+          SetUpscalerFeatureStatus(UpscalerFeature::kHdrOutput,
+                                   UpscalerFeatureState::kUnavailable,
+                                   "This display is not in HDR mode: turn on Use HDR in "
+                                   "Windows display settings");
+        }
       }
     }
     paint_context_.swap_chain_width = new_swap_chain_width;

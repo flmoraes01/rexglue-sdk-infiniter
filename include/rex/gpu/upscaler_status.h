@@ -22,6 +22,7 @@ enum class UpscalerFeature : u8 {
   kXess,             /**< Intel XeSS Super Resolution. */
   kDlssFrameGeneration,  /**< NVIDIA DLSS frame generation; the detail holds "up to Nx". */
   kFsrFrameGeneration,   /**< AMD FSR frame generation. */
+  kHdrOutput,            /**< HDR10 output; the detail holds the display's peak in nits. */
   kCount,
 };
 
