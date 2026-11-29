@@ -71,7 +71,12 @@ static_assert(sizeof(DlssPass::MotionCopy) <= sizeof(InputsConstants),
 class Barriers {
  public:
   void Add(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
-    if (before == after || count_ >= std::size(barriers_)) {
+    if (before == after) {
+      return;
+    }
+    if (count_ >= std::size(barriers_)) {
+      // A dropped transition leaves the resource in the wrong state for the next frame.
+      REXGPU_ERROR("DLSS: more than {} barriers in one batch", std::size(barriers_));
       return;
     }
     D3D12_RESOURCE_BARRIER& barrier = barriers_[count_++];
@@ -90,7 +95,7 @@ class Barriers {
   }
 
  private:
-  D3D12_RESOURCE_BARRIER barriers_[8];
+  D3D12_RESOURCE_BARRIER barriers_[32];
   UINT count_ = 0;
 };
 
@@ -247,7 +252,7 @@ bool DlssPass::InitializeGi() {
   ranges[1].NumDescriptors = 1;
   D3D12_ROOT_PARAMETER parameters[3] = {};
   parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-  parameters[0].Constants.Num32BitValues = 13;
+  parameters[0].Constants.Num32BitValues = 14;
   parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
   for (u32 i = 0; i < 2; ++i) {
     parameters[1 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -1925,8 +1930,10 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
   // Global illumination first, on the rendered scene, so the upscaler accumulates its noise.
   bool gi_out_read = false;
   if (inputs.gi && !failed_) {
+    // The chain's own format: the scaled scene is a linear HDR float copy.
+    const DXGI_FORMAT gi_format = TypedColorFormat(current->GetDesc().Format);
     D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
-    view.Format = color_format;
+    view.Format = gi_format;
     view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     view.Texture2D.MipLevels = 1;
@@ -1942,6 +1949,7 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
       f32 tan_half_fov[2];
       f32 radius, ao_strength, gi_strength;
       u32 frame;
+      u32 hdr;
     } gi_constants = {{current_x, current_y},
                    {inputs.render_width, inputs.render_height},
                    inputs.camera_near,
@@ -1950,7 +1958,8 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
                    inputs.gi_radius,
                    inputs.gi_ao_strength,
                    inputs.gi_strength,
-                   inputs.dlss ? gi_frame_++ : 0u};
+                   inputs.dlss ? gi_frame_++ : 0u,
+                   gi_format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1u : 0u};
     ID3D12DescriptorHeap* gi_heaps[] = {heap_.Get()};
     command_list->SetDescriptorHeaps(1, gi_heaps);
     command_list->SetComputeRootSignature(gi_root_signature_.Get());

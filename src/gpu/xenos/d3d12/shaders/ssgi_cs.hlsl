@@ -15,6 +15,7 @@ cbuffer constants : register(b0) {
   float xe_ao_strength;
   float xe_gi_strength;
   uint xe_frame;           // varies the pattern per frame for temporal accumulation
+  uint xe_hdr;             // the colour is linear HDR (no sRGB encoding, no clamp to 1)
 };
 
 Texture2D<float4> xe_color : register(t0);
@@ -25,8 +26,16 @@ static const float kPi = 3.14159265;
 static const uint kSlices = 4;
 static const uint kSteps = 6;
 
-float3 SrgbToLinear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow(abs((c + 0.055) / 1.055), 2.4); }
+float3 SrgbToLinear(float3 c) {
+  if (xe_hdr) {
+    return max(c, 0.0);
+  }
+  return c <= 0.04045 ? c / 12.92 : pow(abs((c + 0.055) / 1.055), 2.4);
+}
 float3 LinearToSrgb(float3 c) {
+  if (xe_hdr) {
+    return max(c, 0.0);
+  }
   c = saturate(c);
   return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(abs(c), 1.0 / 2.4) - 0.055;
 }
@@ -108,7 +117,8 @@ void main(uint3 id : SV_DispatchThreadID) {
   const float3 color = SrgbToLinear(color_encoded.rgb);
   // The surface's own colour tints the bounce it receives (a rough albedo from its brightness).
   const float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
-  const float3 albedo = color / max(luma, 0.05) * saturate(luma * 4.0);
+  // HDR highlights are not albedo: the tint takes the colour's hue at a bounded brightness.
+  const float3 albedo = color / max(luma, 0.05) * saturate(min(luma, 1.0) * 4.0);
   float3 result = color * lerp(1.0, ao, xe_ao_strength);
   result += indirect * albedo * xe_gi_strength;
   xe_out[id.xy] = float4(LinearToSrgb(result), color_encoded.a);
