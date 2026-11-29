@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <filesystem>
 #include <bit>
 #include <algorithm>
 #include <chrono>
@@ -18,6 +19,7 @@
 #include <cstdio>
 
 #include <rex/gpu/scene_camera.h>
+#include <rex/gpu/upscaler_status.h>
 #include <cstdarg>
 #include <cstring>
 #include <sstream>
@@ -1549,7 +1551,35 @@ bool D3D12CommandProcessor::SetupContext() {
 
   std::memset(&system_constants_, 0, sizeof(system_constants_));
 
+  ProbeUpscalers();
   return true;
+}
+
+void D3D12CommandProcessor::ProbeUpscalers() {
+  // Once at start, so the title's options show what this machine offers (and why not) before a
+  // feature is chosen. DLSS and FSR load their libraries; Neural Rendering only checks its files,
+  // as loading the model is heavy.
+  dlss_initialize_attempted_ = true;
+  dlss_pass_.Initialize(GetD3D12Provider().GetDevice());
+  dlss_pass_.IsFsrSupported();
+  wchar_t exe_path[MAX_PATH] = {};
+  GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+  const std::filesystem::path directory = std::filesystem::path(exe_path).parent_path();
+  using rex::gpu::UpscalerFeature;
+  using rex::gpu::UpscalerFeatureState;
+  if (!dlss_pass_.IsDlssSupported()) {
+    rex::gpu::SetUpscalerFeatureStatus(UpscalerFeature::kNeuralRendering,
+                                       UpscalerFeatureState::kUnavailable,
+                                       "Neural Rendering runs with NVIDIA DLSS, which is unavailable");
+  } else if (!std::filesystem::exists(directory / "nvngx_dlssnr.dll")) {
+    rex::gpu::SetUpscalerFeatureStatus(
+        UpscalerFeature::kNeuralRendering, UpscalerFeatureState::kUnavailable,
+        "nvngx_dlssnr.dll (NVIDIA's model, not included) is not next to the executable");
+  } else if (!std::filesystem::exists(directory / "nvngx.dll_nr_forwarder.dll")) {
+    rex::gpu::SetUpscalerFeatureStatus(UpscalerFeature::kNeuralRendering,
+                                       UpscalerFeatureState::kUnavailable,
+                                       "nvngx.dll_nr_forwarder.dll is not next to the executable");
+  }
 }
 
 void D3D12CommandProcessor::ShutdownContext() {

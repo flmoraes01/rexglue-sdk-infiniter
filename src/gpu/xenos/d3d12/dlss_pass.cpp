@@ -16,6 +16,7 @@
 
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/cas_cs.h"
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_color_scale_cs.h"
+#include <rex/gpu/upscaler_status.h>
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_inputs_cs.h"
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_motion_copy_cs.h"
 #include "gpu/xenos/d3d12/shaders/bytecode/d3d12_5_1/dlss_motion_debug_cs.h"
@@ -197,6 +198,7 @@ bool DlssPass::Initialize(ID3D12Device* device) {
   if (NVSDK_NGX_FAILED(result)) {
     REXGPU_WARN("DLSS: NGX did not initialize (0x{:08X}), only SMAA is available",
                 static_cast<u32>(result));
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kDlss, rex::gpu::UpscalerFeatureState::kUnavailable, "NVIDIA NGX did not start: DLSS needs an NVIDIA RTX GPU and a current driver");
     return true;
   }
   ngx_initialized_ = true;
@@ -204,6 +206,7 @@ bool DlssPass::Initialize(ID3D12Device* device) {
   if (NVSDK_NGX_FAILED(result) || !parameters_) {
     REXGPU_WARN("DLSS: no NGX capability parameters (0x{:08X}), only SMAA is available",
                 static_cast<u32>(result));
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kDlss, rex::gpu::UpscalerFeatureState::kUnavailable, "NVIDIA NGX gave no capabilities: update the GPU driver");
     return true;
   }
   int supported = 0;
@@ -212,11 +215,15 @@ bool DlssPass::Initialize(ID3D12Device* device) {
       !supported) {
     REXGPU_WARN("DLSS: this GPU or driver does not offer DLSS (is nvngx_dlss.dll next to the "
                 "exe?), only SMAA is available");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kDlss, rex::gpu::UpscalerFeatureState::kUnavailable,
+        "This GPU or driver does not offer DLSS, or nvngx_dlss.dll is not next to the executable");
     return true;
   }
   dlss_supported_ = true;
+  rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kDlss, rex::gpu::UpscalerFeatureState::kAvailable);
   REXGPU_INFO("DLSS: available (NGX initialized)");
 #else
+  rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kDlss, rex::gpu::UpscalerFeatureState::kUnavailable, "This build has no DLSS (built without the DLSS SDK)");
   REXGPU_INFO("DLSS: not built in (configure the SDK with REXGLUE_DLSS_SDK), only SMAA is "
               "available");
 #endif
@@ -460,6 +467,7 @@ bool DlssPass::InitializeNeuralRendering() {
   HMODULE forwarder = LoadLibraryW((directory + L"nvngx.dll_nr_forwarder.dll").c_str());
   if (!forwarder) {
     REXGPU_WARN("DLSS NR: nvngx.dll_nr_forwarder.dll is missing next to the executable");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kNeuralRendering, rex::gpu::UpscalerFeatureState::kUnavailable, "nvngx.dll_nr_forwarder.dll is not next to the executable");
     return false;
   }
   nr_forwarder_ = forwarder;
@@ -470,17 +478,22 @@ bool DlssPass::InitializeNeuralRendering() {
   nr_release_ = reinterpret_cast<NrRelease>(GetProcAddress(forwarder, "rex_nr_release"));
   if (!load || !init || !nr_create_ || !nr_evaluate_ || !nr_release_) {
     REXGPU_WARN("DLSS NR: the forwarder lacks its entry points");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kNeuralRendering, rex::gpu::UpscalerFeatureState::kUnavailable, "nvngx.dll_nr_forwarder.dll is from another build");
     return false;
   }
   if (!load((directory + L"nvngx_dlssnr.dll").c_str())) {
     REXGPU_WARN("DLSS NR: nvngx_dlssnr.dll (NVIDIA's Neural Rendering model) is missing next to "
                 "the executable, or is not a model this build understands");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kNeuralRendering, rex::gpu::UpscalerFeatureState::kUnavailable,
+        "nvngx_dlssnr.dll (NVIDIA's model) is not next to the executable, or is a version this "
+        "build does not understand");
     return false;
   }
   // 0x15 is the NGX API version of the 310 SDK; the id is this runtime's own.
   const int init_result = init(0x52455847ull, L".", device_, 0x15, parameters_);
   if (init_result != 1) {
     REXGPU_WARN("DLSS NR: the model did not initialize (0x{:08X})", static_cast<u32>(init_result));
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kNeuralRendering, rex::gpu::UpscalerFeatureState::kUnavailable, "The Neural Rendering model did not start on this GPU or driver");
     return false;
   }
 
@@ -503,6 +516,7 @@ bool DlssPass::InitializeNeuralRendering() {
                 "model's defaults");
   }
   nr_ready_ = true;
+  rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kNeuralRendering, rex::gpu::UpscalerFeatureState::kAvailable);
   REXGPU_INFO("DLSS NR: model loaded (float parameters at slot {})", float_slot_);
   return true;
 }
@@ -546,6 +560,7 @@ bool DlssPass::EnsureNrFeature(ID3D12GraphicsCommandList* command_list, const In
   if (result != 1 || !handle) {
     REXGPU_WARN("DLSS NR: cannot create the model's feature at {}x{} (0x{:08X})", width, height,
                 static_cast<u32>(result));
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kNeuralRendering, rex::gpu::UpscalerFeatureState::kUnavailable, "The model could not start at this resolution (see the log)");
     nr_failed_ = true;
     return false;
   }
@@ -599,6 +614,7 @@ bool DlssPass::EvaluateNr(ID3D12GraphicsCommandList* command_list, const Inputs&
   if (result != 1) {
     REXGPU_WARN("DLSS NR: evaluation failed (0x{:08X}), Neural Rendering is off",
                 static_cast<u32>(result));
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kNeuralRendering, rex::gpu::UpscalerFeatureState::kUnavailable, "The model failed while running (see the log)");
     nr_failed_ = true;
     return false;
   }
@@ -1189,6 +1205,7 @@ bool DlssPass::IsFsrSupported() {
   HMODULE loader = LoadLibraryW((directory + L"amd_fidelityfx_loader_dx12.dll").c_str());
   if (!loader) {
     REXGPU_WARN("FSR: amd_fidelityfx_loader_dx12.dll is missing next to the executable");
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kFsr, rex::gpu::UpscalerFeatureState::kUnavailable, "amd_fidelityfx_loader_dx12.dll is not next to the executable");
     return false;
   }
   ffx_loader_ = loader;
@@ -1198,8 +1215,10 @@ bool DlssPass::IsFsrSupported() {
   ffx_query_ = reinterpret_cast<FfxQuery>(GetProcAddress(loader, "ffxQuery"));
   ffx_ready_ = ffx_create_ && ffx_destroy_ && ffx_dispatch_;
   if (ffx_ready_) {
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kFsr, rex::gpu::UpscalerFeatureState::kAvailable);
     REXGPU_INFO("FSR: AMD FidelityFX loaded");
   } else {
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kFsr, rex::gpu::UpscalerFeatureState::kUnavailable, "amd_fidelityfx_loader_dx12.dll is not a FidelityFX loader");
     REXGPU_WARN("FSR: the FidelityFX loader lacks its entry points");
   }
   return ffx_ready_;
@@ -1277,6 +1296,9 @@ bool DlssPass::EnsureFsrContext(const Inputs& inputs) {
   if (result != FFX_API_RETURN_OK || !context) {
     REXGPU_WARN("FSR: cannot create the upscaler at {}x{} ({})", inputs.width, inputs.height,
                 result);
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kFsr, rex::gpu::UpscalerFeatureState::kUnavailable,
+        "The FSR upscaler could not start (is amd_fidelityfx_upscaler_dx12.dll next to the "
+        "executable?)");
     return false;
   }
   fsr_context_ = context;
@@ -1293,6 +1315,7 @@ bool DlssPass::EnsureFsrContext(const Inputs& inputs) {
   }
   REXGPU_INFO("FSR: upscaler {} created for {}x{}{}", version_name, inputs.width, inputs.height,
               hdr ? ", HDR" : "");
+  rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kFsr, rex::gpu::UpscalerFeatureState::kAvailable, {}, "FSR " + version_name);
   return true;
 #else
   (void)inputs;
@@ -1379,6 +1402,7 @@ bool DlssPass::EnsureDlssFeature(ID3D12GraphicsCommandList* command_list, const 
   if (NVSDK_NGX_FAILED(result) || !feature_) {
     REXGPU_WARN("DLSS: cannot create the feature {}x{} -> {}x{} (0x{:08X})", inputs.render_width,
                 inputs.render_height, inputs.width, inputs.height, static_cast<u32>(result));
+    rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kDlss, rex::gpu::UpscalerFeatureState::kUnavailable, "DLSS could not start at this resolution or mode (see the log)");
     feature_ = nullptr;
     return false;
   }
@@ -1755,6 +1779,7 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
         NGX_D3D12_EVALUATE_DLSS_EXT(command_list, feature_, parameters_, &eval);
     if (NVSDK_NGX_FAILED(result)) {
       REXGPU_WARN("DLSS: evaluation failed (0x{:08X}), DLSS is off", static_cast<u32>(result));
+      rex::gpu::SetUpscalerFeatureStatus(rex::gpu::UpscalerFeature::kDlss, rex::gpu::UpscalerFeatureState::kUnavailable, "DLSS failed while running (see the log)");
       failed_ = true;
     } else {
       barriers.Add(color_out_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kShaderRead);

@@ -645,6 +645,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   // The projected scene draws' viewport width (guest pixels): this frame's, and the last frame's.
   u32 dlss_tile_viewport_recorded_ = 0;
   u32 dlss_tile_viewport_ = 0;
+  // Probes DLSS, FSR and Neural Rendering at start for rex::gpu::GetUpscalerFeatureStatus.
+  void ProbeUpscalers();
   // The current draw's tile offset (host pixels). Needs dlss_tile_shrink_.
   f32 DlssTileShrinkOffset();
   // Where a scene resolve lands in the scene texture at `base` (guest pixels), false if not in it.
