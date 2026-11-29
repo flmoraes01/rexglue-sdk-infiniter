@@ -24,6 +24,7 @@
 #include "gpu/xenos/host/d3d12/d3d12_presenter.h"
 
 #include <rex/gpu/output_painter.h>
+#include <rex/gpu/upscaler_status.h>
 #include "gpu/xenos/host/d3d12/d3d12_provider.h"
 #include "gpu/xenos/host/d3d12/d3d12_objects.h"
 #include "gpu/xenos/host/d3d12/ffx_runtime.h"
@@ -45,6 +46,10 @@
 #include "gpu/xenos/host/present_policy.h"
 
 namespace rex::gpu::d3d12 {
+
+using rex::gpu::SetUpscalerFeatureStatus;
+using rex::gpu::UpscalerFeature;
+using rex::gpu::UpscalerFeatureState;
 
 namespace shaders {
 #include "gpu/xenos/host/shaders/bytecode/d3d12_5_1/guest_output_bilinear_dither_ps.h"
@@ -178,11 +183,22 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
               swap_chain_1.Attach(ffx_swap_chain);
               paint_context_.frame_generation_swap_chain = ffx_context;
               REXUI_INFO("D3D12Presenter: presenting through the FSR frame generation swap chain");
+              SetUpscalerFeatureStatus(UpscalerFeature::kFsrFrameGeneration,
+                                       UpscalerFeatureState::kAvailable);
             } else {
               REXUI_WARN("D3D12Presenter: the FSR frame generation swap chain failed ({}), "
                          "presenting normally",
                          result);
+              SetUpscalerFeatureStatus(
+                  UpscalerFeature::kFsrFrameGeneration, UpscalerFeatureState::kUnavailable,
+                  "The FSR frame generation swap chain did not start (is "
+                  "amd_fidelityfx_framegeneration_dx12.dll next to the executable?)");
             }
+          } else {
+            SetUpscalerFeatureStatus(UpscalerFeature::kFsrFrameGeneration,
+                                     UpscalerFeatureState::kUnavailable,
+                                     "amd_fidelityfx_loader_dx12.dll is not next to the "
+                                     "executable");
           }
         }
 #endif

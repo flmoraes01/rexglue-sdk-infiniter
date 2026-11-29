@@ -8,10 +8,12 @@
 #include <windows.h>
 
 #include <cstring>
+#include <format>
 #include <memory>
 #include <string>
 
 #include <rex/logging/log_category.h>
+#include <rex/gpu/upscaler_status.h>
 
 #if REX_STREAMLINE
 #include <algorithm>
@@ -36,6 +38,12 @@
 #endif
 
 namespace rex::gpu::d3d12 {
+
+using rex::gpu::SetUpscalerFeatureStatus;
+using rex::gpu::UpscalerFeature;
+using rex::gpu::UpscalerFeatureState;
+// DLSS frame generation's entry in rex::gpu::GetUpscalerFeatureStatus.
+constexpr UpscalerFeature kDlssG = UpscalerFeature::kDlssFrameGeneration;
 
 #if REX_STREAMLINE
 namespace {
@@ -92,6 +100,8 @@ bool StreamlineRuntime::Initialize() {
   return true;
 #else
   REXGPU_WARN("Streamline: not built in (configure the SDK with REXGLUE_STREAMLINE_SDK)");
+  SetUpscalerFeatureStatus(kDlssG, UpscalerFeatureState::kUnavailable,
+                           "This build has no DLSS frame generation (built without Streamline)");
   return false;
 #endif
 }
@@ -122,6 +132,8 @@ bool StreamlineRuntime::InitializeInternal() {
   HMODULE module = LoadLibraryW((directory + L"sl.interposer.dll").c_str());
   if (!module) {
     REXGPU_WARN("Streamline: sl.interposer.dll is missing next to the executable");
+    SetUpscalerFeatureStatus(kDlssG, UpscalerFeatureState::kUnavailable,
+                           "sl.interposer.dll (NVIDIA Streamline) is not next to the executable");
     return false;
   }
   module_ = module;
@@ -161,6 +173,8 @@ bool StreamlineRuntime::InitializeInternal() {
   const sl::Result result = g_api.init(preferences, sl::kSDKVersion);
   if (result != sl::Result::eOk) {
     REXGPU_WARN("Streamline: slInit failed ({})", static_cast<u32>(result));
+    SetUpscalerFeatureStatus(kDlssG, UpscalerFeatureState::kUnavailable,
+                           "NVIDIA Streamline did not start (see the log)");
     return false;
   }
   REXGPU_INFO("Streamline: initialized");
@@ -174,11 +188,15 @@ void StreamlineRuntime::SetDevice(ID3D12Device* device) {
 #if REX_STREAMLINE
   if (g_api.set_device(device) != sl::Result::eOk) {
     REXGPU_WARN("Streamline: slSetD3DDevice failed, DLSS frame generation is off");
+    SetUpscalerFeatureStatus(kDlssG, UpscalerFeatureState::kUnavailable,
+                           "NVIDIA Streamline did not take the D3D12 device");
     return;
   }
   bool loaded = false;
   if (g_api.is_feature_loaded(sl::kFeatureDLSS_G, loaded) != sl::Result::eOk || !loaded) {
     REXGPU_WARN("Streamline: DLSS frame generation is not available on this GPU or driver");
+    SetUpscalerFeatureStatus(kDlssG, UpscalerFeatureState::kUnavailable,
+        "DLSS frame generation needs an RTX 40 or 50 GPU, a current driver and nvngx_dlssg.dll");
     return;
   }
   void* function = nullptr;
@@ -200,6 +218,8 @@ void StreamlineRuntime::SetDevice(ID3D12Device* device) {
   if (!g_api.dlssg_set_options || !g_api.dlssg_get_state || !g_api.pcl_marker ||
       !g_api.reflex_set_options) {
     REXGPU_WARN("Streamline: DLSS frame generation functions are missing");
+    SetUpscalerFeatureStatus(kDlssG, UpscalerFeatureState::kUnavailable,
+                           "The Streamline DLLs next to the executable are incomplete");
     return;
   }
   // DLSS frame generation needs Reflex on.
@@ -216,6 +236,8 @@ void StreamlineRuntime::SetDevice(ID3D12Device* device) {
   dlssg_available_ = true;
   REXGPU_INFO("Streamline: DLSS frame generation available (up to {}x)",
               max_frames_to_generate_ + 1);
+  SetUpscalerFeatureStatus(kDlssG, UpscalerFeatureState::kAvailable,
+                           {}, std::format("up to {}x", max_frames_to_generate_ + 1));
 #else
   (void)device;
 #endif
