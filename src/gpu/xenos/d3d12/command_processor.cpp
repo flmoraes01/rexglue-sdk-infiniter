@@ -3949,8 +3949,6 @@ void D3D12CommandProcessor::RecordDlssCall(std::unique_ptr<DlssCall> call) {
             dlss_tile_ratio_[0] * static_cast<f32>(dlss_tiles_[1].dest_x * scale_x) - 0.5f));
         inputs.tile_shift[1] = dlss_tile_shrink_[1].shift;
       }
-      // The reactive mask is in the scene's layout, not the render image's.
-      inputs.reactive_mask = false;
     }
   } else {
     inputs.render_width = inputs.width;

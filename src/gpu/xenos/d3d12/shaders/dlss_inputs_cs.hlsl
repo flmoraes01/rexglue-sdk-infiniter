@@ -1,7 +1,8 @@
 // Builds the inputs DLSS needs from the guest scene: a float copy of the depth buffer and
 // motion vectors. Motion is reprojected from depth with a matrix that maps this frame's clip space
 // to the previous frame's (camera movement), except where the scene draws wrote their own motion
-// (moving objects, in xe_object_motion, NaN elsewhere).
+// (moving objects, in xe_object_motion, NaN elsewhere). The reactive mask is copied to the render
+// image's layout alongside.
 //
 // Build: fxc /nologo /T cs_5_1 /E main /O3 /Vn kDlssInputsCS
 //            /Fh bytecode/d3d12_5_1/dlss_inputs_cs.h dlss_inputs_cs.hlsl
@@ -20,12 +21,15 @@ cbuffer constants : register(b0) {
   // xe_tile_shift further right in the targets.
   uint xe_tile_split;
   uint2 xe_tile_shift;
+  uint xe_reactive_valid;  // xe_reactive was written this frame
 };
 
 Texture2D<float> xe_depth : register(t0);
 Texture2D<float2> xe_object_motion : register(t1);
+Texture2D<float> xe_reactive : register(t2);
 RWTexture2D<float> xe_depth_out : register(u0);
 RWTexture2D<float2> xe_motion_out : register(u1);
+RWTexture2D<unorm float> xe_reactive_out : register(u2);
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -56,4 +60,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
   }
   xe_motion_out[id.xy] = motion;
+  xe_reactive_out[id.xy] =
+      xe_reactive_valid ? xe_reactive.Load(int3(xe_depth_origin + source, 0)) : 0.0;
 }

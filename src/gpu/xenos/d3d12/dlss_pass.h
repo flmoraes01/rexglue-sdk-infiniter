@@ -209,6 +209,7 @@ class DlssPass {
     kSlotReactiveSRV,      // motion debug: the reactive mask
     kSlotDepthOutUAV,  // inputs: u0, u1 (contiguous)
     kSlotMotionOutUAV,
+    kSlotReactiveOutUAV,  // inputs: u2, the reactive mask in the render image's layout
     kSlotSceneSRV,     // compose: the scene render target as the frame the model was given
     kSlotColorOutSRV,  // compose: DLSS's output as the frame the model was given
     kSlotNrComposeSRV,  // NR prepare and compose: t0 the frame, t1 the model's input, t2 its answer
@@ -297,6 +298,7 @@ class DlssPass {
   bool exposure_ready_ = false;
   Microsoft::WRL::ComPtr<ID3D12Resource> depth_out_;
   Microsoft::WRL::ComPtr<ID3D12Resource> motion_out_;
+  Microsoft::WRL::ComPtr<ID3D12Resource> reactive_out_;  // R8, render image layout
   Microsoft::WRL::ComPtr<ID3D12Resource> nr_out_;
   // Neural Rendering's input (the prepared frame) and answer, sRGB 8-bit at the model resolution.
   Microsoft::WRL::ComPtr<ID3D12Resource> nr_in_;

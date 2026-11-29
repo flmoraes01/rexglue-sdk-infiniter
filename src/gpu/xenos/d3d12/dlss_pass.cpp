@@ -56,6 +56,7 @@ struct InputsConstants {
   u32 object_motion_valid;
   u32 tile_split;
   u32 tile_shift[2];
+  u32 reactive_valid;
 };
 static_assert(sizeof(DlssPass::MotionCopy) <= sizeof(InputsConstants),
               "The motion copy constants share the root constants of the inputs");
@@ -373,6 +374,7 @@ void DlssPass::Shutdown() {
   exposure_ready_ = false;
   depth_out_.Reset();
   motion_out_.Reset();
+  reactive_out_.Reset();
   nr_out_.Reset();
   stats_.Reset();
   stats_zero_.Reset();
@@ -1089,6 +1091,7 @@ bool DlssPass::EnsureTextures(const Inputs& inputs, DXGI_FORMAT chain_format,
   color_out_.Reset();
   depth_out_.Reset();
   motion_out_.Reset();
+  reactive_out_.Reset();
   nr_out_.Reset();
   auto create = [&](DXGI_FORMAT format, Microsoft::WRL::ComPtr<ID3D12Resource>& out) {
     D3D12_RESOURCE_DESC desc = {};
@@ -1109,6 +1112,7 @@ bool DlssPass::EnsureTextures(const Inputs& inputs, DXGI_FORMAT chain_format,
       !create(DXGI_FORMAT_R8G8B8A8_UNORM, nr_model_) ||
       !create(DXGI_FORMAT_R32_FLOAT, depth_out_) ||
       !create(DXGI_FORMAT_R16G16_FLOAT, motion_out_) ||
+      !create(DXGI_FORMAT_R8_UNORM, reactive_out_) ||
       !create(chain_format, smaa_color_) || !create(DXGI_FORMAT_R8G8_UNORM, smaa_edges_) ||
       !create(chain_format, sharpen_out_) || !create(chain_format, gi_out_) ||
       !create(chain_format, scene_hdr_) || !create(color_format, scene_ldr_) ||
@@ -1129,6 +1133,8 @@ bool DlssPass::EnsureTextures(const Inputs& inputs, DXGI_FORMAT chain_format,
                                      CpuDescriptor(kSlotDepthOutUAV));
   device_->CreateUnorderedAccessView(motion_out_.Get(), nullptr, nullptr,
                                      CpuDescriptor(kSlotMotionOutUAV));
+  device_->CreateUnorderedAccessView(reactive_out_.Get(), nullptr, nullptr,
+                                     CpuDescriptor(kSlotReactiveOutUAV));
   device_->CreateShaderResourceView(color_out_.Get(), nullptr, CpuDescriptor(kSlotColorOutSRV));
   device_->CreateUnorderedAccessView(nr_out_.Get(), nullptr, nullptr, CpuDescriptor(kSlotNrOutUAV));
   device_->CreateUnorderedAccessView(color_out_.Get(), nullptr, nullptr,
@@ -1426,6 +1432,11 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
   }
   barriers.Add(inputs.color, inputs.color_state, kShaderRead);
   barriers.Submit(command_list);
+  // The reactive mask (t2 of the inputs), or a null view without one.
+  D3D12_SHADER_RESOURCE_VIEW_DESC reactive_in_srv = motion_srv;
+  reactive_in_srv.Format = DXGI_FORMAT_R8_UNORM;
+  device_->CreateShaderResourceView(reactive_mask ? scene_reactive_.Get() : nullptr,
+                                    &reactive_in_srv, CpuDescriptor(kSlotReactiveSRV));
 
   // Depth copy and motion vectors, over the rendered part.
   InputsConstants constants;
@@ -1435,6 +1446,7 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
   constants.size[0] = inputs.render_width;
   constants.size[1] = inputs.render_height;
   constants.object_motion_valid = object_motion ? 1 : 0;
+  constants.reactive_valid = reactive_mask ? 1 : 0;
   constants.tile_split = inputs.tile_split;
   constants.tile_shift[0] = inputs.tile_shift[0];
   constants.tile_shift[1] = inputs.tile_shift[1];
@@ -1449,6 +1461,7 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
 
   barriers.Add(depth_out_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kShaderRead);
   barriers.Add(motion_out_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kShaderRead);
+  barriers.Add(reactive_out_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kShaderRead);
   barriers.Submit(command_list);
 
   if (inputs.frame_generation) {
@@ -1618,8 +1631,7 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
     // FSR reads its colour from the origin of the resource.
     if (current_x || current_y ||
         !DispatchFsr(command_list, inputs, current,
-                     reactive_mask && !inputs.depth_x && !inputs.depth_y ? scene_reactive_.Get()
-                                                                         : nullptr)) {
+                     reactive_mask ? reactive_out_.Get() : nullptr)) {
       failed_ = true;
     } else {
       barriers.Add(color_out_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kShaderRead);
@@ -1683,9 +1695,7 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
     eval.InColorSubrectBase.X = current_x;
     eval.InColorSubrectBase.Y = current_y;
     if (reactive_mask) {
-      eval.pInBiasCurrentColorMask = scene_reactive_.Get();
-      eval.InBiasCurrentColorSubrectBase.X = inputs.depth_x;
-      eval.InBiasCurrentColorSubrectBase.Y = inputs.depth_y;
+      eval.pInBiasCurrentColorMask = reactive_out_.Get();
     }
     NVSDK_NGX_Result result =
         NGX_D3D12_EVALUATE_DLSS_EXT(command_list, feature_, parameters_, &eval);
@@ -1761,6 +1771,7 @@ void DlssPass::Record(ID3D12GraphicsCommandList* command_list, const Inputs& inp
   // copies (its output is the full scene); DLAA or NR alone copy when a step ran.
   barriers.Add(depth_out_.Get(), kShaderRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   barriers.Add(motion_out_.Get(), kShaderRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  barriers.Add(reactive_out_.Get(), kShaderRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   bool scene_ldr_read = false;
   if (current != inputs.color) {
     const bool full = current == color_out_.Get() || current == sharpen_out_.Get() || !nr_before;
