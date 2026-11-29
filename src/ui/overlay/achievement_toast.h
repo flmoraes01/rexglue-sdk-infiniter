@@ -14,6 +14,8 @@
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <vector>
 #include <rex/platform.h>
 #include <rex/types.h>
 #include "ui/overlay/achievement_notification.h"
@@ -34,7 +36,12 @@ class AchievementToastDialog : public AchievementNotificationDialog {
   bool Draw(ImGuiIO& io) override;
 
  private:
-  static constexpr f32 kDisplaySeconds = 4.5f;
+  static constexpr f32 kDisplaySeconds = 5.5f;
+  // Plays the notification sound (ui.achievement_sound) without waiting for it.
+  void PlayNotificationSound();
+  std::vector<char> sound_;  // the WAV, its samples scaled by the volume it was loaded with
+  std::string sound_path_;
+  f64 sound_volume_ = -1.0;
 
   struct PendingToast {
     Achievement achievement;

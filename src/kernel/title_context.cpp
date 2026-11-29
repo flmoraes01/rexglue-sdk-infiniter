@@ -7,6 +7,7 @@
 #include <iterator>
 #include <memory>
 
+#include <rex/filesystem/xdbf.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/xam/achievement_manager.h>
 #include <rex/kernel/function_dispatcher.h>
@@ -239,6 +240,16 @@ Result<std::vector<std::byte>> TitleContext::GetAchievementIcon(u32 image_id) {
       bytes.push_back(static_cast<std::byte>(*it));
     }
     return bytes;
+  }
+  // Without extracted icons, the image straight from the title's XDBF resource (a PNG).
+  if (const auto xdbf = runtime_.GetTitleXDBF(); xdbf && xdbf->IsValid()) {
+    const rex::filesystem::XDBFBlock block =
+        xdbf->GetEntry(rex::filesystem::XDBFSection::kImage, image_id);
+    if (block) {
+      std::vector<std::byte> bytes(block.size);
+      std::memcpy(bytes.data(), block.buffer, block.size);
+      return bytes;
+    }
   }
   return Err<std::vector<std::byte>>(ErrorCategory::kNotFound, "no icon has the image id");
 }

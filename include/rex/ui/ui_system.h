@@ -141,6 +141,13 @@ class REX_UI_API UISettings final : public SettingOwner {
               kRestart);
   REX_SETTING(f64, cursor_timeout, 0.0, "Seconds before an idle cursor hides, 0 never hides",
               Range{0.0, 3600.0});
+  REX_SETTING(std::string, achievement_toast_position, "bottom_center",
+              "Where achievement notifications appear",
+              Allowed("bottom_center", "top_center", "bottom_right", "top_right"));
+  REX_SETTING(std::string, achievement_sound, "sounds/achievement.wav",
+              "WAV played with an achievement notification (relative to the executable), empty "
+              "for none");
+  REX_SETTING(f64, achievement_volume, 0.8, "Volume of the achievement sound", Range{0.0, 1.0});
 };
 
 /**
