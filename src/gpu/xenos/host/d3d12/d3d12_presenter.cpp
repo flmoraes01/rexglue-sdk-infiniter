@@ -725,6 +725,99 @@ bool D3D12Presenter::EnsureSDRIntermediate() {
   return true;
 }
 
+void D3D12Presenter::BeginFrameCapture(ID3D12GraphicsCommandList* command_list,
+                                       ID3D12Resource* back_buffer) {
+  if (paint_context_.frame_capture) {
+    return;  // one at a time; a new request waits in the queue
+  }
+  FrameCaptureCallback on_captured = TakeFrameCaptureRequest();
+  if (!on_captured) {
+    return;
+  }
+  ID3D12Device* device = provider_.GetDevice();
+  const D3D12_RESOURCE_DESC desc = back_buffer->GetDesc();
+  PaintContext::FrameCapture capture;
+  UINT64 total_size = 0;
+  device->GetCopyableFootprints(&desc, 0, 1, 0, &capture.footprint, nullptr, nullptr, &total_size);
+  D3D12_HEAP_PROPERTIES heap = {};
+  heap.Type = D3D12_HEAP_TYPE_READBACK;
+  D3D12_RESOURCE_DESC buffer_desc = {};
+  buffer_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  buffer_desc.Width = total_size;
+  buffer_desc.Height = 1;
+  buffer_desc.DepthOrArraySize = 1;
+  buffer_desc.MipLevels = 1;
+  buffer_desc.SampleDesc.Count = 1;
+  buffer_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  if (desc.Format != kSwapChainFormat ||
+      FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer_desc,
+                                             D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                             IID_PPV_ARGS(&capture.readback)))) {
+    REXUI_WARN("D3D12Presenter: could not capture the frame (format {})",
+                static_cast<u32>(desc.Format));
+    on_captured({});
+    return;
+  }
+  D3D12_RESOURCE_BARRIER barrier = {};
+  barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  barrier.Transition.pResource = back_buffer;
+  barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+  barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+  command_list->ResourceBarrier(1, &barrier);
+  D3D12_TEXTURE_COPY_LOCATION destination = {};
+  destination.pResource = capture.readback.Get();
+  destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  destination.PlacedFootprint = capture.footprint;
+  D3D12_TEXTURE_COPY_LOCATION source = {};
+  source.pResource = back_buffer;
+  source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  source.SubresourceIndex = 0;
+  command_list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+  std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+  command_list->ResourceBarrier(1, &barrier);
+  capture.width = static_cast<u32>(desc.Width);
+  capture.height = desc.Height;
+  capture.submission = paint_context_.paint_submission_tracker.GetCurrentSubmission();
+  capture.on_captured = std::move(on_captured);
+  paint_context_.frame_capture = std::move(capture);
+}
+
+void D3D12Presenter::FinishFrameCapture() {
+  if (!paint_context_.frame_capture ||
+      paint_context_.paint_submission_tracker.GetCompletedSubmission() <
+          paint_context_.frame_capture->submission) {
+    return;
+  }
+  PaintContext::FrameCapture capture = std::move(*paint_context_.frame_capture);
+  paint_context_.frame_capture.reset();
+  CapturedFrame frame;
+  void* mapped = nullptr;
+  // The whole buffer: its last row has no pitch padding, so RowPitch * height overruns it.
+  if (SUCCEEDED(capture.readback->Map(0, nullptr, &mapped))) {
+    frame.width = capture.width;
+    frame.height = capture.height;
+    frame.rgba.resize(size_t{capture.width} * capture.height * 4);
+    // kSwapChainFormat is BGRA; the frame is opaque.
+    for (u32 y = 0; y < capture.height; ++y) {
+      const u8* row = static_cast<const u8*>(mapped) + capture.footprint.Offset +
+                      size_t{y} * capture.footprint.Footprint.RowPitch;
+      u8* out = frame.rgba.data() + size_t{y} * capture.width * 4;
+      for (u32 x = 0; x < capture.width; ++x) {
+        out[x * 4 + 0] = row[x * 4 + 2];
+        out[x * 4 + 1] = row[x * 4 + 1];
+        out[x * 4 + 2] = row[x * 4 + 0];
+        out[x * 4 + 3] = 255;
+      }
+    }
+    const D3D12_RANGE no_write = {0, 0};
+    capture.readback->Unmap(0, &no_write);
+  } else {
+    REXUI_WARN("D3D12Presenter: could not read the captured frame");
+  }
+  capture.on_captured(std::move(frame));
+}
+
 Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_drawers) {
   UINT64 current_paint_submission = paint_context_.paint_submission_tracker.GetCurrentSubmission();
   UINT64 command_allocator_count = static_cast<UINT64>(paint_context_.command_allocators.size());
@@ -737,6 +830,7 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
   command_allocator->Reset();
   ID3D12GraphicsCommandList* command_list = paint_context_.command_list.Get();
   command_list->Reset(command_allocator, nullptr);
+  FinishFrameCapture();
 
   ID3D12Device* device = provider_.GetDevice();
 
@@ -1011,6 +1105,9 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
     command_list->ClearRenderTargetView(back_buffer_rtv, kBackBufferClearColor, 0, nullptr);
     back_buffer_clear_needed = false;
   }
+
+  // The frame as the player sees it, before the overlays: a screenshot when one was asked for.
+  BeginFrameCapture(command_list, back_buffer);
 
   if (execute_ui_drawers) {
     if (!back_buffer_bound) {

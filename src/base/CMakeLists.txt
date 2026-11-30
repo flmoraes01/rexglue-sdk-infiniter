@@ -39,6 +39,7 @@ target_sources(
           settings/settings_registry.cpp
           settings/toml.cpp
           shader_storage_progress.cpp
+          frame_capture.cpp
           upscaler_status.cpp
           status.cpp
           string_buffer.cpp

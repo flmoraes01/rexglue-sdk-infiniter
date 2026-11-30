@@ -14,8 +14,10 @@
 #include <array>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <utility>
 
+#include <rex/gpu/frame_capture.h>
 #include <rex/math.h>
 #include "gpu/xenos/host/d3d12/d3d12_provider.h"
 #include "gpu/xenos/host/d3d12/d3d12_submission_tracker.h"
@@ -250,6 +252,17 @@ class D3D12Presenter final : public Presenter {
      * paints. Swap chain sized.
      */
     Microsoft::WRL::ComPtr<ID3D12Resource> sdr_intermediate;
+
+    /** A screenshot copied to the CPU, handed over once its paint submission completes. */
+    struct FrameCapture {
+      Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+      D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+      u32 width = 0;
+      u32 height = 0;
+      UINT64 submission = 0;
+      FrameCaptureCallback on_captured;
+    };
+    std::optional<FrameCapture> frame_capture;
   };
 
   bool InitializeSurfaceIndependent();
@@ -259,6 +272,13 @@ class D3D12Presenter final : public Presenter {
                   D3D12_CPU_DESCRIPTOR_HANDLE swap_chain_buffer_rtv);
   /** Creates sdr_intermediate and its views at the swap chain size. */
   bool EnsureSDRIntermediate();
+  /**
+   * Copies the back buffer (render target state, kSwapChainFormat) to a readback buffer for a
+   * screenshot requested through RequestFrameCapture, before the UI overlays draw.
+   */
+  void BeginFrameCapture(ID3D12GraphicsCommandList* command_list, ID3D12Resource* back_buffer);
+  /** Hands a finished capture to its callback once its submission completes. */
+  void FinishFrameCapture();
 
   const D3D12Provider& provider_;
 
