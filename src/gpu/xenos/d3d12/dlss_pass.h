@@ -310,7 +310,7 @@ class DlssPass {
   Microsoft::WRL::ComPtr<ID3D12RootSignature> gi_root_signature_;
   Microsoft::WRL::ComPtr<ID3D12PipelineState> gi_pipeline_;
   Microsoft::WRL::ComPtr<ID3D12Resource> gi_out_;
-  u32 gi_frame_ = 0;
+  [[maybe_unused]] u32 gi_frame_ = 0;
   Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap_;
   u32 descriptor_size_ = 0;
   Microsoft::WRL::ComPtr<ID3D12Resource> color_out_;
@@ -331,7 +331,7 @@ class DlssPass {
   static constexpr u32 kFrameGenerationSlots = 4;
   Microsoft::WRL::ComPtr<ID3D12Resource> fg_depth_[kFrameGenerationSlots];
   Microsoft::WRL::ComPtr<ID3D12Resource> fg_motion_[kFrameGenerationSlots];
-  u32 fg_slot_ = 0;
+  [[maybe_unused]] u32 fg_slot_ = 0;
   bool fg_textures_readable_ = false;  // created writable, rest readable after the first copy
   // SMAA.
   Microsoft::WRL::ComPtr<ID3D12RootSignature> smaa_root_signature_;
@@ -394,15 +394,15 @@ class DlssPass {
   using FfxDestroyContext = int32_t (*)(void** context, const void* allocation);
   using FfxDispatch = int32_t (*)(void** context, const void* desc);
   using FfxQuery = int32_t (*)(void** context, void* desc);
-  void* ffx_loader_ = nullptr;  // HMODULE
-  FfxCreateContext ffx_create_ = nullptr;
+  [[maybe_unused]] void* ffx_loader_ = nullptr;  // HMODULE
+  [[maybe_unused]] FfxCreateContext ffx_create_ = nullptr;
   FfxDestroyContext ffx_destroy_ = nullptr;
-  FfxDispatch ffx_dispatch_ = nullptr;
-  FfxQuery ffx_query_ = nullptr;
-  bool ffx_versions_logged_ = false;
+  [[maybe_unused]] FfxDispatch ffx_dispatch_ = nullptr;
+  [[maybe_unused]] FfxQuery ffx_query_ = nullptr;
+  [[maybe_unused]] bool ffx_versions_logged_ = false;
   std::string fsr_version_;  // gpu.d3d12.fsr_version the context was made with
-  bool ffx_attempted_ = false;
-  bool ffx_ready_ = false;
+  [[maybe_unused]] bool ffx_attempted_ = false;
+  [[maybe_unused]] bool ffx_ready_ = false;
   void* fsr_context_ = nullptr;
   DlssKey fsr_key_{};
 
@@ -417,14 +417,14 @@ class DlssPass {
   bool EnsureXessContext(const Inputs& inputs);
   bool DispatchXess(ID3D12GraphicsCommandList* command_list, const Inputs& inputs,
                     ID3D12Resource* color, u32 color_x, u32 color_y);
-  void* xess_library_ = nullptr;  // HMODULE
-  XessCreate xess_create_ = nullptr;
-  XessInit xess_init_ = nullptr;
-  XessExecute xess_execute_ = nullptr;
+  [[maybe_unused]] void* xess_library_ = nullptr;  // HMODULE
+  [[maybe_unused]] XessCreate xess_create_ = nullptr;
+  [[maybe_unused]] XessInit xess_init_ = nullptr;
+  [[maybe_unused]] XessExecute xess_execute_ = nullptr;
   XessDestroy xess_destroy_ = nullptr;
-  XessForceLegacy xess_force_legacy_ = nullptr;
-  bool xess_attempted_ = false;
-  bool xess_ready_ = false;
+  [[maybe_unused]] XessForceLegacy xess_force_legacy_ = nullptr;
+  [[maybe_unused]] bool xess_attempted_ = false;
+  [[maybe_unused]] bool xess_ready_ = false;
   std::string xess_version_;
   void* xess_context_ = nullptr;
   DlssKey xess_key_{};

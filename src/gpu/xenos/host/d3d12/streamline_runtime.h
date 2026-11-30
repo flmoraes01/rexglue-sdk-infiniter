@@ -56,15 +56,15 @@ class StreamlineRuntime {
  private:
   bool InitializeInternal();
 
-  void* module_ = nullptr;  // HMODULE
+  [[maybe_unused]] void* module_ = nullptr;  // HMODULE
   bool dlssg_available_ = false;
   u32 max_frames_to_generate_ = 1;
-  u32 frames_to_generate_set_ = UINT32_MAX;
-  void* frame_token_ = nullptr;  // sl::FrameToken* used by the present being made
-  void* last_tagged_token_ = nullptr;
+  [[maybe_unused]] u32 frames_to_generate_set_ = UINT32_MAX;
+  [[maybe_unused]] void* frame_token_ = nullptr;  // sl::FrameToken* used by the present being made
+  [[maybe_unused]] void* last_tagged_token_ = nullptr;
   std::chrono::steady_clock::time_point state_logged_at_{};
-  u32 state_presents_ = 0;
-  u64 state_shown_ = 0;
+  [[maybe_unused]] u32 state_presents_ = 0;
+  [[maybe_unused]] u64 state_shown_ = 0;
 };
 
 }  // namespace rex::gpu::d3d12

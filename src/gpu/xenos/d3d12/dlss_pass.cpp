@@ -99,7 +99,7 @@ class Barriers {
   UINT count_ = 0;
 };
 
-DXGI_FORMAT DepthSRVFormat(DXGI_FORMAT resource_format) {
+[[maybe_unused]] DXGI_FORMAT DepthSRVFormat(DXGI_FORMAT resource_format) {
   switch (resource_format) {
     case DXGI_FORMAT_R24G8_TYPELESS:
     case DXGI_FORMAT_D24_UNORM_S8_UINT:
